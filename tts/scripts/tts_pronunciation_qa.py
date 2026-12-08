@@ -71,7 +71,7 @@ def import_asr_backend() -> tuple[str, Any]:
 
         return "whisper", whisper
     except Exception as exc:
-        raise RuntimeError("No ASR backend available. Install/import WhisperX or whisper before running pronunciation QA.") from exc
+        raise RuntimeError("No ASR backend available. Run scripts/setup_runtime.sh --asr and use the skill's .venv interpreter.") from exc
 
 
 def make_whisperx_transcriber(whisperx: Any, language: str, model_name: str, device: str, compute_type: str) -> Any:

@@ -6,7 +6,7 @@
 - Each scene: lines of 1–3 sentences, one line = one take. Under the lines, a `> Picture:` paragraph says what is on stage and which cut-outs it needs.
 - Each line starts with an English delivery instruction in parentheses, then the text in the narration language.
 - The first scene opens on a concrete moment (a year, a place, a person doing something), turns it into the question the film answers, and ends on the title card. The last scene returns to the opening image with the answer.
-- A long film asks the viewer once to like and subscribe: one line of its own at the close of the chapter about two thirds in, in the wording agreed for the channel and tied to this film's subject, with a picture beat of its own (the channel's name on a card, a figure from the film reacting to the ask). Not in the opening, not twice, not as a closing tag after the answer.
+- A long film asks the viewer once to like and subscribe: one line of its own at the close of the second chapter, a short lead-in to what comes next and then the channel's plain ask, with a picture beat of its own (the channel's name on a card, a figure from the film reacting to the ask). Not in the opening, not twice, not as a closing tag after the answer.
 
 ## Writing
 
@@ -15,12 +15,12 @@
 - Prefer one vivid, sourced object or person to an inventory of facts.
 - When a well-known story is wrong, say what was claimed and what is true.
 - A dry turn or joke every scene or two, fitting the agreed tone.
-- Avoid: "in today's episode", "let's dive in", textbook transitions, triple-balanced lists, a rhetorical question in every scene, an ask to the viewer worded the same in every film.
+- Avoid: "in today's episode", "let's dive in", textbook transitions, triple-balanced lists, a rhetorical question in every scene.
 
 ## Numbers and names
 
 - Write numbers as digits where captions should show digits. `tools/script.py` refuses an unmapped digit: add its spoken form to `film.json` → `spoken`, keyed by the exact on-screen phrase, using `{display|spoken}` spans.
-- Add a phonetic spoken form for foreign names and words the voice may read with another language's rules, using the same display/spoken mechanism.
+- Add a phonetic spoken form for foreign names, words the voice may read with another language's rules and every word on the `tts` skill's list of known misreadings, using the same display/spoken mechanism.
 - A line that opens with a name or a number is the most likely to start wrong; keep the first word plain when the sentence allows.
 
 ## Fact check (before voice and scene production)

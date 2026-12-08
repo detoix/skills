@@ -21,7 +21,7 @@ def _import_runtime():
         from voxcpm import VoxCPM
     except ImportError as exc:
         raise RuntimeError(
-            "VoxCPM2 runtime is not installed. Run scripts/setup_runtime.sh and use the skill's .venv interpreter."
+            "VoxCPM2 runtime is not installed. Run scripts/setup_runtime.sh --python and use the skill's .venv interpreter."
         ) from exc
     return VoxCPM, torch, sf
 
@@ -252,7 +252,7 @@ def select_backend(torch_module, args: argparse.Namespace) -> str:
     if args.device == "openvino":
         raise RuntimeError(
             "OpenVINO Intel GPU execution is unavailable. Install the optional runtime with "
-            "OPENVINO=1 scripts/setup_runtime.sh and an Intel GPU OpenCL driver, "
+            "OPENVINO=1 scripts/setup_runtime.sh --python and an Intel GPU OpenCL driver, "
             "then check --openvino-device; or use --device cpu."
         )
     return "cpu"

@@ -21,22 +21,12 @@ reels); the model speaks 30 languages and nothing in the skill is Polish-only.
   GPU runtime failures fall back to CPU.
 - **Native Vulkan inference.** The GGUF runtime supports voice design and continuation cloning,
   with optional two-line diffusion batching for whole-script narration.
-- **Checks:** word-by-word free ASR comparison, with conservative Polish phonetic equivalences and
-  explicit review of every unresolved word edit (`scripts/tts_pronunciation_qa.py`), plus per-word
-  Whisper confidence to rank takes (`scripts/word_confidence.py`).
-
-## Python runtime requirements
-
-- Linux (tested) or macOS (CPU path, untested); on Windows, use WSL. [uv](https://docs.astral.sh/uv/) and FFmpeg.
-- An NVIDIA GPU, or a CPU with about 14 GB of free RAM. A compatible Intel GPU with a working OpenCL driver
-  can run the diffusion head; the rest still runs on CPU. A C++ compiler enables the
-  compiled CPU path and its fallback.
-- About 5 GB for the VoxCPM2 weights and about 0.5 GB for Whisper `small` (used by the checks), both
-  downloaded from Hugging Face on first use.
 
 ## Install
 
-For native GGUF inference, see the [Vulkan runtime guide](references/native-vulkan.md).
+Use [uv](https://docs.astral.sh/uv/) and the [Vulkan runtime guide](references/native-vulkan.md) to set up the
+native VoxCPM2 CLI and GGUF models. The default setup installs the Python dependencies for the
+narration adapter into the skill's own `.venv`.
 
 ```bash
 git clone https://github.com/detoix/skills.git
@@ -60,15 +50,35 @@ mood-selection rules in `bank/rules.json`. `--plan` exits with 2 when the refere
 sample is missing or unusable. Follow `SKILL.md` to create and approve a missing mood; narration does
 not generate mood samples itself. Every option is in `SKILL.md` and `--help`.
 
-In the Python runtime, `--device auto` chooses CUDA first, then OpenVINO on an available Intel GPU,
-then CPU. Intel GPU execution is preferred over CPU for single lines as well as batches. The installer detects Intel GPU hardware on Linux; `OPENVINO=1 scripts/setup_runtime.sh` installs
-the optional runtime explicitly, and `OPENVINO=0` skips it. Install Intel's GPU OpenCL driver separately.
-Use `--device cpu` to force CPU or `--device openvino` to request the Intel GPU path explicitly.
+## Python synthesis backend
+
+Run `scripts/setup_runtime.sh --python` to install Python VoxCPM2. The Python backend runs on Linux
+or macOS. On Windows, use WSL. It downloads about 5 GB of model weights on first use. Use an NVIDIA GPU
+or a CPU with about 14 GB of free RAM. A C++ compiler enables the compiled CPU path.
+
+`--device auto` chooses CUDA first, then OpenVINO on an available Intel GPU, then CPU.
+`OPENVINO=1 scripts/setup_runtime.sh --python` installs OpenVINO explicitly, and `OPENVINO=0` skips it.
+Install Intel's GPU OpenCL driver separately. Use `--device cpu` to force CPU or `--device openvino`
+to request the Intel GPU path explicitly.
 
 OpenVINO exports are generated locally and cached outside the skill folder; first use includes export and
 compilation time. FP16 execution can change a take, so keep the backend and precision with its seed and
 review a representative sample. Performance depends on the device and batch size; no universal speedup
 is assumed. Do not publish model caches, reference voices, generated recordings or local benchmark logs.
+
+## Optional transcript tools
+
+If the calling workflow uses the standalone Whisper checks, run `scripts/setup_runtime.sh --asr`
+and make FFmpeg available on `PATH`. Run the tools with the TTS skill's own interpreter.
+
+- `scripts/tts_pronunciation_qa.py --script lines.json --tts-dir takes --language pl` reports word
+  differences. Use `check_text` for pronunciation spellings. The tool also accepts a project
+  `script.json` with `metadata.language` and `tts_chunks`, and writes a JSON report. Exit 1 flags words for
+  listening. Exit 2 indicates the check could not complete.
+- `scripts/compare_takes.py --lines lines.json --old takes --new retakes --language pl` uses Faster
+  Whisper to compare free transcription, word confidence and tempo, and writes `comparison.wav`.
+  Cache the `small` model before running this comparison. `scripts/word_confidence.py` ranks multiple
+  takes of one line. Compare scores for the same line and confirm suspected mistakes by ear.
 
 ## Responsible use
 

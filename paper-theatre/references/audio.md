@@ -4,8 +4,8 @@
 
 1. Point `film.json` → `voice_library` at the channel's voice library; `voice_moods` names a mood for lines whose direction does not settle it.
 2. After `python3 tools/script.py`, ask the `tts` skill to plan `audio/narration.json` against the library. That only reads the library. For a mood it reports missing, it makes candidates, the user chooses by ear and the choice joins the library for later films. A channel with no library starts one the same way, with a reference the user picked by ear.
-3. Have the `tts` skill narrate `audio/narration.json` into `audio/takes/`, with provenance in `audio/provenance.json`, in one run for the whole film. Lines whose accent the model easily gets wrong — a negation with a short verb ending a sentence, a contrast, a foreign name, the channel's name — get 3–4 variants in the same run. Wrap long jobs in `tools/clock.py run`. Pass these inputs and outputs to the skill; read its instructions for invocation.
-4. Check every take with `tools/check_takes.py`: word by word against the spoken text, report in `audio/check.json`, read as below. Listen to the openings and to every flagged line. The user picks each risky line's variant by ear from one file (the variants in order, numbered by short beeps) before the scenes are built; no measurement here settles an accent.
+3. Have the `tts` skill narrate `audio/narration.json` into `audio/takes/`, with provenance in `audio/provenance.json`, in one run for the whole film. Lines whose accent the model easily gets wrong — a negation with a short verb ending a sentence, a contrast, a foreign name, the channel's name — get 3–4 variants in the same run. Wrap long jobs in `tools/clock.py run`. Run the TTS skill's `scripts/narrate.py` with the TTS skill's own `.venv/bin/python`. Read the TTS instructions for runtime setup.
+4. Check every take with `tools/check_takes.py`: word by word against the spoken text, report in `audio/check.json`, read as below. Every flagged line goes back to the `tts` skill for 3–4 new variants in one run, and the check repeats until a variant is heard word for word or every variant fails on the same word (then a phonetic spelling in `film.json` → `spoken` and another run). The user picks by ear, from one file (the variants in order, numbered by short beeps) before the scenes are built, each line recognition cannot settle: an accent, a word still heard differently. No measurement settles an accent, and no variant of such a line is picked without the user.
 
 ## Retakes
 
@@ -24,7 +24,7 @@
 ## Reading the check
 
 - `audio/check.json` keeps three records per line: the caption text, the spoken text and the literal hypothesis of free transcription (no expected text as a prompt). Never replace the hypothesis with expected words.
-- Weigh every word difference (substitution, omission, insertion, the first word) in the context of its line: a rare name or a split word can come back garbled from a correct reading, and a one-letter substitution can be a real mispronunciation. Neither the overall error rate nor a spelling match is a verdict; listening is. Numbers come back as digits, so every number is heard.
+- A word difference (substitution, omission, insertion, the first word) is a reason for retakes, not for a judgment from context: a rare name or a split word can come back garbled from a correct reading, and a one-letter substitution can be a real mispronunciation. Weigh only what remains after the retakes. Neither the overall error rate nor a spelling match is a verdict; listening is. Numbers come back as digits, so every number is heard.
 - Report what to hear with the version and time in the full film, tied to the selected audio hashes; rebuild the times after an edit changes the timeline.
 - Alignment can start a word inside silence after a pause: check those onsets before deriving captions and scene cues.
 

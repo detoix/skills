@@ -240,6 +240,8 @@ async function main() {
       for (let i = first; i < last; i += size) plan.push([i, Math.min(last, i + size), null]);
     }
     const start = plan[0][0];
+    // the picture sets the length: every frame is kept, the sound is padded with silence and cut with it
+    const span = (plan[plan.length - 1][1] - start) / info.fps;
     const withAudio = !flag('no-audio') && fs.existsSync(AUDIO);
     fs.mkdirSync(path.dirname(OUT), { recursive: true });
     const ff = spawn('ffmpeg', [
@@ -247,8 +249,8 @@ async function main() {
       ...(withAudio ? ['-ss', String(start / info.fps), '-i', AUDIO] : []),
       // raw chunks carry no timestamps: frame N at N/fps (no encoder here makes B-frames), so the sound can interleave
       '-map', '0:v:0', ...(withAudio ? ['-map', '1:a:0'] : []), '-c:v', 'copy', '-bsf:v', `setts=ts=N/(${info.fps}*TB)`,
-      ...(withAudio ? ['-c:a', 'aac', '-b:a', '256k', '-shortest'] : []),
-      '-movflags', '+faststart', OUT,
+      ...(withAudio ? ['-c:a', 'aac', '-b:a', '256k', '-af', 'apad'] : []),
+      '-t', String(span), '-movflags', '+faststart', OUT,
     ], { stdio: ['pipe', 'inherit', 'inherit'] });
     const ffDone = new Promise((ok, fail) => ff.on('exit', (c) => (c === 0 ? ok() : fail(new Error(`ffmpeg exited ${c}`)))));
 

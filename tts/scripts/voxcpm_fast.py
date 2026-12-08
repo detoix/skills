@@ -17,8 +17,8 @@ from dataclasses import dataclass, field
 
 
 def _hide_mismatched_triton():
-    """Inductor imports ``triton_key`` from any installed triton; the runtime's (pulled in by whisperx) is built for a
-    newer torch and fails that import. CPU kernels don't use triton, so hide it from this process."""
+    """Inductor can attempt to import ``triton_key`` from a mismatched Triton build.
+    CPU kernels can proceed without that import."""
     try:
         from triton.compiler.compiler import triton_key  # noqa: F401
     except ImportError:

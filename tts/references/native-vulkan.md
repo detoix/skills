@@ -6,7 +6,7 @@ Build with `-DGGML_VULKAN=ON -DGGML_CUDA=OFF -DGGML_NATIVE=ON -DCMAKE_BUILD_TYPE
 
 The narration adapter prepares temporary **16 kHz PCM16 WAV** prompts for the VoxCPM2 audio encoder. For other input rates it uses band-limited polyphase resampling with a Kaiser window (beta 8.6). This avoids aliasing from the CLI’s linear decimation of 48 kHz inputs. Library masters and synthesis output can use 48 kHz. Provenance records the original and prepared hashes, sample rates and resampling parameters.
 
-For `scripts/narrate.py`, put `executable`, `base_model` and `acoustic_model` in the ignored `.runtime/narrate.json`. Paths can be absolute or relative to that file. Optional fields are `timesteps` (30), `cfg` (2), `max_steps` (1000), `backend_marker` (an exact log substring), `batch` (false when omitted), and `batch_rows` (1 when omitted). Run it with an interpreter providing NumPy, SciPy and SoundFile. The adapter uses continuation cloning and records line IDs, approved mood transcripts, per-line seeds, and model and audio hashes. It checks the configured backend, WAV contents, and decode cap.
+For `scripts/narrate.py`, put `executable`, `base_model` and `acoustic_model` in the ignored `.runtime/narrate.json`. Paths can be absolute or relative to that file. Optional fields are `timesteps` (30), `cfg` (2), `max_steps` (1000), `backend_marker` (an exact log substring), `batch` (false when omitted), and `batch_rows` (1 when omitted). Run `scripts/setup_runtime.sh` in the TTS skill directory to install NumPy, SciPy and SoundFile. Invoke `scripts/narrate.py` with that skill's `.venv/bin/python`. The adapter uses continuation cloning and records line IDs, approved mood transcripts, per-line seeds, and model and audio hashes. It checks the configured backend, WAV contents, and decode cap.
 
 ## Persistent narration process
 
@@ -19,6 +19,7 @@ Paired and one-line computations can produce different takes at the same seed. P
 Generate a separate acoustic model with Q8_0 weights for the attention and MLP projections in the 12 LocDiT transformer blocks. The converter preserves the other acoustic tensors and metadata. Keep the F16 acoustic model for reproducing F16 takes. Stage 2 still uses 30 solver steps and CFG 2.
 
 ```bash
+uv pip install --python "$TTS_SKILL/.venv/bin/python" gguf
 "$TTS_SKILL/.venv/bin/python" "$TTS_SKILL/scripts/quantize_native_locdit.py" \
   "$TTS_SKILL/.runtime/models/gguf/VoxCPM2-Acoustic-F16.gguf" \
   "$TTS_SKILL/.runtime/models/gguf/VoxCPM2-Acoustic-LocDiT-Q8_0.gguf"

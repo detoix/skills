@@ -125,7 +125,7 @@ approval artifact produced by the previous gate.
    `manifests\tts-prototype-manifest.json`, and
    `manifests\final-audio-manifest.json`. Record TTS settings used for the
    approved prototype and final narration path.
-3. Run pronunciation QA:
+3. Run pronunciation QA with the TTS skill's optional transcript dependencies (`scripts/setup_runtime.sh --asr` on Linux, macOS or WSL):
    ```powershell
    & "<tts-python>" "<skills-root>/tts/scripts/tts_pronunciation_qa.py" `
      --project-dir <project-dir> `

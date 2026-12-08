@@ -15,7 +15,7 @@ Ask, or take from the request, before anything is written:
 - narration language (supported by the `tts` skill; captions use the same)
 - target length; scenes follow from it (about one scene per minute for long-form, fewer and shorter for short pieces)
 - tone and anything the film must or must not say
-- the channel's ask to the viewer (like and subscribe): its usual wording and place; by default one line at the close of the chapter about two thirds in (script reference)
+- the channel's ask to the viewer (like and subscribe): its usual wording and place; by default one plain line at the close of the second chapter (script reference)
 - a subject-specific visual and musical direction: palette, typography, ornament, transitions, instrumentation and the role of music; adapt the template to this direction before the pilot
 
 The full film is 16:9 (1920×1080, 30 fps). Vertical shorts, when the request or the project's notes call for them, are built from the approved film's narration (`tools/build_shorts.py`) on their own 9:16 stage: [references/shorts.md](references/shorts.md).
@@ -51,7 +51,7 @@ Rules:
 - Picture and sound share the same anchors: each scene exports `soundCues(tl)` for the actions it shows.
 - One TTS job at a time with all ready lines in one batch; regenerate only lines the user flagged or the checks failed, and say beforehand what will run, for how long, and whether it is read-only.
 - Record the actual selected audio file, SHA-256, spoken text, direction, source and known generation parameters per line in the audio manifest. Match provenance to the current file hash; unknown values stay unknown. Never infer a seed from line order.
-- Keep the recogniser's literal text separate from the expected text and weigh every word it heard differently in the context of its line: a correct reading can come back garbled, a one-letter substitution can be a real error. Recognition guides listening; reports point to the exact version and time in the full film.
+- Keep the recogniser's literal text separate from the expected text. A word it heard differently gets new variants of its line before the user listens (generating and checking are cheap); keep one heard as written. The user hears only what recognition cannot settle, as variants to choose from, never a variant picked without listening; reports point to the exact version and time in the full film.
 - Measure and look before showing: levels for audio, stills for picture. Do not send what has not been checked.
 
 ## Style
@@ -72,7 +72,7 @@ Revise and check again when:
 - the script reads like generic AI prose, triple-balanced lists or lecture transitions
 - a scene runs more than ~15 seconds without a new picture beat (figure, card, transition, label), or consecutive cuts share a transition or its sound
 - a documented person, place or object, a label, pin or route disagrees with its source, the narration or the map, or a setting shows another time than the scene
-- a take's first word, a name, or a word the recogniser heard differently sounds wrong in its line; words that also exist in English and foreign names go through `film.json` → `spoken` with a phonetic spelling
+- a take's first word, a name, or a word the recogniser heard differently sounds wrong in its line; words that also exist in English, foreign names and the `tts` skill's known misreadings go through `film.json` → `spoken` with a phonetic spelling
 - the voice sits less than ~17 dB over the music or ~15 dB over effects, or a chapter change or the end screen sounds wrong in context
 
 The music tools keep the bed under the voice, with one mood per chapter and modules joined on bar lines. Foreground music marks the title, chapter changes and the end screen. See the audio reference and look up professional practice before changing the mix.
