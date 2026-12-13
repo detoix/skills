@@ -13,7 +13,7 @@
 
 For a pilot add `--scenes 1` to both driver calls. Only generate approved scenes. For a complete approved script the default processes all scenes and keeps previously installed takes with matching hashes, words and directions. A stale selection needs inspection before a deliberate repair. Set `--variants 3` for several initial takes when desired.
 
-4. One attempt per new line goes into a numbered `audio/auto_NNN/` folder with its lines, provenance and checks. Failed words and waveform flags get one extra batch of three independent full-line attempts each. Use `--retries 0` to skip this round or `--retries 2` for two rounds. Valid independent candidates with no flags or word edits are preferred. Among clean variants the TTS selector uses the matching library profile in `profiles/<language>.json`. Without usable statistics the first clean candidate wins. No prosody score causes regeneration.
+4. One attempt per new line goes into a numbered `audio/auto_NNN/` folder with its lines, provenance and checks. Lines without a take passing word, signal and calibrated prosody checks get one extra batch of three independent full-line attempts each. Use `--retries 0` to skip this round or `--retries 2` for two rounds. The same checks run on the first take and all alternatives. A calibrated profile in `profiles/<language>.json` can flag unusual delivery or an unexpected pause. Keep the original eligible alongside retakes. Without sufficient reference data use word and signal checks. Review the reasons in each candidate’s `prosody` record.
 
 5. Listen to `audio/review.wav`, assembled with the same voice edits as the film. Share this one file with `audio/review.json` timestamps for any residual issues. Check the first and last words, numbers, unusual spellings and acting in context. A review fallback remains provisional until heard. If no usable audio exists or a repair has failed, the command exits with an error. Rebuild the film audio without `--reuse` after changes.
 
@@ -24,7 +24,7 @@ Use the actual narration language in `film.json`. The optional `tools/spoken_rul
 ## Retakes
 
 - For feedback by time, identify the line in `audio/review.json`. Run `"$FILM_PYTHON" tools/auto_voice.py --redo s1_01,s1_03` after any script or spoken spelling corrections. This targets only those IDs, defaults to three fresh takes each and preserves old audio and provenance. A failed repair leaves the prior recording in place. For a partial project select the same scenes as the pilot.
-- To inspect imported batches use `tools/check_variants.py --batch audio/batch.json:audio/voice_raw`. This is a separate manual import path. Protect existing choices with `--keep id1,id2` and use `--install` only for intentional replacements. Use `tools/check_takes.py` for a standalone word and waveform report.
+- To inspect imported batches use `tools/check_variants.py --batch audio/batch.json:audio/voice_raw`. This is a separate manual import path. Protect existing choices with `--keep id1,id2` and use `--install` only for intentional replacements. Use `tools/check_takes.py` for a standalone word, waveform and prosody report.
 - For optional diagnostics use `tools/stress_check.py lines.json takes_dir --word DNA` on a three-syllable acronym. Only Polish accepts the split Polish letter names.
 
 ## Timeline and mix (`tools/build_audio.py`)
@@ -40,7 +40,7 @@ Use the actual narration language in `film.json`. The optional `tools/spoken_rul
 
 - `audio/check.json` keeps three records per line: the caption text, the spoken text and the literal hypothesis of free transcription (no expected text as a prompt). Never replace the hypothesis with expected words.
 - The automatic driver retries unresolved substitutions, omissions, insertions and repetitions within its budget. Pure word splits and joins stay visible in `display_matches`. Review ambiguous boundaries and numbers heard as digits by ear.
-- Check `qa.flags` alongside the transcript. Discard invalid audio and duplicate attempts. A shared opening may have a different ending. Check short edge margins in the raw take before editing. A warning alone does not establish a cut. Prefer a complete independent take with the same words.
+- Check `qa.flags` alongside the transcript. Discard invalid audio and duplicate attempts. A shared opening may have a different ending. Check short onset margins in the raw take before editing. A warning alone does not establish a cut. Prefer a complete independent take with the same words.
 - Report what to hear with the version and time in the full film, tied to the selected audio hashes; rebuild the times after an edit changes the timeline.
 - Alignment can start a word inside silence after a pause: check those onsets before deriving captions and scene cues.
 

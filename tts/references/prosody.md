@@ -12,7 +12,21 @@ Use raw, single-speaker WAVs before edits. Both tools print JSON. They run in th
 
 Build the profile from earlier projects only. Save it as `profiles/<language>.json` inside the voice library, for example `profiles/en.json`. Use a separate manifest for each language. The film driver reads the exact language tag, checks that candidates share a prompt hash listed under their mood and records the profile hash with the decision. Rebuild the private profile when replacing samples. New moods and languages can start with ordinary word and waveform checks.
 
-`take_selection.choose` discards invalid audio and exact or near duplicates. Only attempts with a correct first word, no word edits and no raw waveform flags compete on prosody. With at least five common measurements including pitch, the smallest mean absolute standardized deviation wins. The held-out evaluator uses the same distance function. Otherwise select the first clean take in generation order. Never require a particular pitch direction, language-specific phrase, pause length or closeness threshold to accept a clean line.
+Every readable candidate gets the same measurements, including ones with word edits. Inspect `prosody.status`, per-feature deviations, distance, limit and reasons. A compatible sample and at least five supported features including pitch are required for a distance. With an uncalibrated profile the score is diagnostic for a single take and still ranks comparable attempts.
+
+### Calibrating retries
+
+In a private manifest, optionally set `retry_mad` to a positive multiplier. Use `exclude_sha256` for hashes of installed takes the listener rejected. Keep the manifest, audio, generated profiles, trial data and reports outside the skills repository. Build a candidate profile separately before replacing the active file.
+
+For each mood, score each reference against all the others. With at least ten such scores and positive median absolute deviation, the upper limit is the median score plus the chosen multiplier times 1.4826 times that deviation. One outlying feature does not independently trigger a retry. The combined score uses all supported measurements.
+
+A second check uses the median pulse rate of that mood. A pause longer than one typical pulse interval after an unpunctuated word of up to three letters may interrupt a phrase. Require equal script and ASR token counts, a matching word, a midpoint within 120 ms of its estimated boundary and an onset before the silence. Skip uncertain alignments. These are heuristics. Neither rule establishes whether acting or emphasis was intentional.
+
+Validate by holding out one entire project at a time. Use only other projects and exclude all candidate hashes from training. Compare retry counts on approved originals, first attempts and listener-labelled errors separately. Report missing audio and insufficient profile coverage. Tuning against the same films is exploratory. Confirm the settings on unseen material.
+
+### Choosing a take
+
+`take_selection.choose` excludes invalid audio and exact or near duplicates. Independent takes passing the word and signal checks compete on common features. Rank by mean absolute standardized deviation plus any excess pause duration expressed in typical pulse intervals. A prosody warning keeps the original eligible. Without comparable scores prefer the first clean take.
 
 When there is no clean take, the film driver retries the whole line. After the limit it labels the best usable candidate for review in the complete narration. The fallback prioritizes the first word, then word error rate, then fewer waveform flags. It cannot replace an installed choice that failed to get a clean repair.
 
@@ -40,7 +54,7 @@ Create one private manifest per voice and language. Resolve the library and proj
 
 Choose projects with the same speaker and prompt library. The builder checks bank sample hashes, maps prompts by SHA-256, verifies take hashes and counts each WAV once. A changed bank, missing prompt or changed WAV stops the build. Keep the references representative. Installed takes can include automated choices. Treat the profile as a description of the existing recordings.
 
-Each mood has independent medians and median absolute deviations (MAD). Signed deviations use (value − median) / (1.4826 × MAD). Features with fewer than ten observations or zero MAD have no deviation. Inspect unusual values by ear in their sentence context. Use these distances only for comparing clean candidates.
+Each mood has independent medians and median absolute deviations (MAD). Signed deviations use (value − median) / (1.4826 × MAD). Features with fewer than ten observations or zero MAD have no deviation. Inspect unusual values by ear in their sentence context. Check the calibrated limit for individual attempts and compare shared features for ranking.
 
 ## Optional listening trials
 

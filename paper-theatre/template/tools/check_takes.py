@@ -29,6 +29,7 @@ import asr  # noqa: E402
 
 from pronunciation import compare_line
 from take_qa import TakeHistory
+from take_selection import assess, load_profile, measurements
 
 ROOT = asr.ROOT
 
@@ -56,6 +57,13 @@ def check(takes_dir="audio/takes", verbose=True, report_path=None, against=None)
     results, stats = asr.transcribe([p for _, p in have], verbose=verbose)
     lines, tot = [], {"words": 0, "S": 0, "D": 0, "I": 0}
     history = TakeHistory()
+    config = json.loads((ROOT / "film.json").read_text(encoding="utf-8"))
+    library = config.get("voice_library")
+    profile = load_profile(ROOT / library if library else None, asr.language())
+    folder = ROOT / takes_dir
+    prov = (ROOT / "audio" if folder == ROOT / "audio/takes" else folder) / "provenance.json"
+    records = json.loads(prov.read_text(encoding="utf-8"))["takes"] if prov.is_file() else {}
+    by_hash = {r["sha256"]: r.get("generation") or {} for r in records.values()}
     for (l, p), r in zip(have, results):
         if against:
             old = ROOT / against / p.name
@@ -63,6 +71,10 @@ def check(takes_dir="audio/takes", verbose=True, report_path=None, against=None)
                 history.add(l["say"], old, asr.sha256(old))
         qa = history.inspect(l["say"], p, r["sha256"])
         c = compare(l, r["words"])
+        gen = by_hash.get(r["sha256"], {})
+        c.update(mood=gen.get("prompt_mood"), prompt_sha256=gen.get("prompt_sha256"))
+        c.update(measurements(p, l["say"], r["words"]))
+        c["prosody"] = assess(c, profile)
         for k in tot:
             tot[k] += c[k]
         lines.append({"id": l["id"], "take": str(p.relative_to(ROOT)), "sha256": r["sha256"], "cached": r["cached"],
@@ -71,6 +83,7 @@ def check(takes_dir="audio/takes", verbose=True, report_path=None, against=None)
     report = {"model": stats["model"], "asr": stats, "missing_takes": len(narr) - len(have),
               "words": tot["words"], "S": tot["S"], "D": tot["D"], "I": tot["I"],
               "wer": round((tot["S"] + tot["D"] + tot["I"]) / max(tot["words"], 1), 4),
+              "prosody_flags": sum(bool(x["prosody"]["reasons"]) for x in lines),
               "waveform_flags": sum(bool(x["qa"]["flags"]) for x in lines),
               "lines_with_edits": sum(1 for x in lines if x["edits"]),
               "first_word_flags": sum(1 for x in lines if not x["first_word_ok"]),
@@ -90,9 +103,11 @@ def show(report, only=None):
     for x in report["lines"]:
         if only is not None and x["id"] not in only:
             continue
-        if x["edits"] or x["display_matches"] or x["qa"]["flags"] or only is not None:
+        if x["edits"] or x["display_matches"] or x["qa"]["flags"] or x["prosody"]["reasons"] or only is not None:
             print(f"{x['id']:7s} {x['take']}  WER {x['wer']:.2f}{'  FIRST WORD' if not x['first_word_ok'] else ''}")
             print(f"   text : {x['say']}\n   heard: {x['heard']}")
+            if x["prosody"]["reasons"]:
+                print("   REVIEW prosody:", ", ".join(x["prosody"]["reasons"]))
             if x["qa"]["flags"]:
                 print(f"   REVIEW audio: {x['qa']}")
             for e in x["edits"]:

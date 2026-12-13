@@ -148,7 +148,7 @@ class ProductionSelection(unittest.TestCase):
         opts[1]["prompt_sha256"] = "different"
         self.assertEqual(choose(opts,profile)[1]["reason"], "incompatible_prompts")
 
-    def test_single_take_cannot_fail_prosody_and_profiles_are_language_specific(self):
+    def test_no_profile_and_language_specific_loading(self):
         from take_selection import choose, load_profile
         take = self.candidate(270)
         self.assertEqual(choose([take],{})[1]["method"], "only_clean")
@@ -161,3 +161,64 @@ class ProductionSelection(unittest.TestCase):
             (library/"profiles/pl.json").write_text(json.dumps({"language":"en","version":1}))
             with self.assertRaises(ValueError):
                 load_profile(library,"pl")
+
+    def test_calibration_by_mood_and_minimum_support(self):
+        from voice_profile import calibrate
+        rows = [dict(mood="a", metrics=self.candidate(100+i)["metrics"] | dict(a=i,b=i,c=i,d=i))
+                for i in range(14)]
+        rows += [dict(r, mood="b") for r in rows[:10]]
+        profile = calibrate(rows, 3)
+        self.assertNotIn("retry", profile["b"])
+        self.assertEqual(profile["a"]["retry"]["n"], 14)
+        self.assertGreater(profile["a"]["retry"]["limit"], profile["a"]["retry"]["median"])
+        for bad in [0, -1, float("nan")]:
+            with self.assertRaises(ValueError):
+                calibrate(rows, bad)
+
+    def test_retry_does_not_discard_original(self):
+        from take_selection import choose, clean
+        original = self.candidate(128)
+        values = {k:dict(n=20, median=100 if k=="pitch_hz" else 1, mad=1) for k in original["metrics"]}
+        group = dict(metrics=values, retry={"limit":2})
+        profile = dict(prompts={"prompt":"test"}, sha256="hash", moods={"test":group})
+        self.assertIs(choose([original],profile)[0], original)
+        self.assertFalse(clean(original))
+        self.assertEqual(original["prosody"]["reasons"], ["atypical_delivery"])
+        evidence = original["prosody"]
+        bad_words = self.candidate(100, errors=["edit"])
+        self.assertIs(choose([original, self.candidate(165), bad_words], profile)[0], original)
+        self.assertEqual(original["prosody"], evidence)
+        self.assertIn("distance", bad_words["prosody"])
+        good = self.candidate(101)
+        self.assertIs(choose([original, good], profile)[0], good)
+        self.assertTrue(clean(good))
+        original["prompt_sha256"] = "other"
+        choose([original], profile)
+        self.assertTrue(clean(original))
+        self.assertNotIn("distance", original)
+        self.assertEqual(original["prosody"]["status"], "incompatible_prompt")
+
+    def test_local_pause_timing_and_punctuation(self):
+        from prosody import short_word_pause
+        from take_selection import choose, clean
+        gap = dict(start_s=.2, duration_s=.4)
+        words = [dict(w="We",s=0,e=.4),dict(w="go",s=.4,e=.9)]
+        self.assertIsNone(short_word_pause([gap],"We, go",words))
+        self.assertIsNone(short_word_pause([gap],"We go",[dict(words[0],s=.25),words[1]]))
+        self.assertIsNone(short_word_pause([gap],"We go",words[:1]))
+        self.assertIsNone(short_word_pause([gap],"We go",[dict(w="We"),words[1]]))
+        a = self.candidate(100)
+        a["short_word_pause"] = short_word_pause([gap],"We go",words)
+        values = {k:dict(n=15, median=v, mad=1) for k,v in a["metrics"].items()}
+        values["pulses_per_s"] = dict(n=15,median=4,mad=1)
+        group = dict(metrics=values,retry={"limit":2})
+        profile = dict(prompts={"prompt":"test"}, sha256="hash", moods={"test":group})
+        choose([a], profile)
+        self.assertFalse(clean(a))
+        self.assertEqual(a["prosody"]["reasons"], ["unexpected_pause"])
+        b = self.candidate(101)
+        self.assertIs(choose([a,b],profile)[0],b)
+        self.assertIs(choose([a,self.candidate(108)],profile)[0],a)
+        group.pop("retry")
+        choose([a], profile)
+        self.assertTrue(clean(a))

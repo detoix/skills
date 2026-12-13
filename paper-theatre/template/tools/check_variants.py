@@ -10,9 +10,8 @@ import soundfile as sf
 
 import asr
 from check_takes import compare
-from prosody import measure
-from take_qa import TakeHistory, read_mono
-from take_selection import choose, clean, load_profile
+from take_qa import TakeHistory
+from take_selection import choose, clean, load_profile, measurements
 
 ROOT = Path(__file__).resolve().parents[1]
 AUDIO = ROOT / "audio"
@@ -74,8 +73,7 @@ def collect(lines, folder, targets, history, candidates, generated=False):
         if result["sha256"] != candidate["sha256"]:
             raise ValueError(f"ASR result does not match {path}")
         candidate.update(compare(line, result["words"]), heard=result["text"])
-        if clean(candidate):
-            candidate["metrics"] = measure(*read_mono(path))["metrics"]
+        candidate.update(measurements(path, line["say"], result["words"]))
 
 
 def select(targets, candidates, profile):
@@ -84,7 +82,8 @@ def select(targets, candidates, profile):
         options = candidates[lid]
         best, ranking = choose(options, profile)
         public = [{k: v for k, v in c.items() if k != "provenance"} for c in options]
-        row = dict(say=line["say"], candidates=public, ranking=ranking)
+        row = dict(say=line["say"], candidates=public, ranking=ranking,
+                   retry=not any(clean(c) for c in options))
         if best is None:
             row.update(missing=True, clean=False)
         else:
@@ -121,7 +120,7 @@ def install(narr, picks, report):
             Path(tmp.name).replace(dst)
         sel["choices"][lid] = dict(selected=c["variant"], source_file=c["file"], sha256=c["sha256"],
                                     check="passed" if report[lid]["clean"] else "review",
-                                    qa=c["qa"], ranking=report[lid]["ranking"])
+                                    qa=c["qa"], prosody=c["prosody"], ranking=report[lid]["ranking"])
         prov["takes"][lid] = {**c["provenance"], "file": str(dst.relative_to(ROOT)), "source_file": c["file"]}
     write(sel_path, sel)
     write(prov_path, prov)

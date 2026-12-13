@@ -31,10 +31,10 @@ class LanguageTests(unittest.TestCase):
         self.assertFalse(compare_text("早上好。", "晚上好", "zh")["passed"])
 
     def test_boundary_preserves_literal_asr_and_real_edits(self):
-        result = compare_line({"say": "Z delty Wisły do Truso"}, "zdeltywisły do Trusa", "pl")
-        self.assertEqual(result["actual_normalized"], "zdeltywisły do trusa")
+        result = compare_line({"say": "Z domu do lasu"}, "zdomu do lasy", "pl")
+        self.assertEqual(result["actual_normalized"], "zdomu do lasy")
         self.assertEqual(result["display_matches"][0]["kind"], "word boundary")
-        self.assertEqual(result["missing_words"], ["truso"])
+        self.assertEqual(result["missing_words"], ["lasu"])
         self.assertFalse(compare_text("12 34", "1234", "en")["passed"])
         self.assertFalse(compare_text("w", "f", "pl")["passed"])
 

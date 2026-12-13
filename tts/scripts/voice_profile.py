@@ -2,6 +2,7 @@
 import argparse
 from collections import defaultdict
 import json
+import math
 from pathlib import Path
 import statistics
 
@@ -45,6 +46,30 @@ def distances(profile, options):
     if len(common) >= 5 and "pitch_hz" in common:
         costs["mean_distance"] = [round(statistics.mean(abs(d[k]) for k in common), 5) for d in diffs]
     return diffs, common, costs
+
+
+def calibrate(rows, retry_mad):
+    """Fit typical delivery per mood. Score each reference without itself."""
+    if type(retry_mad) not in (int, float) or not math.isfinite(retry_mad) or retry_mad <= 0:
+        raise ValueError("retry_mad must be a positive finite number")
+    profile = describe(rows)
+    for mood, group in profile.items():
+        subset = [r for r in rows if r["mood"] == mood]
+        scores = []
+        for i, take in enumerate(subset):
+            others = subset[:i] + subset[i+1:]
+            if len(others) < MIN_TAKES:
+                break
+            _, _, costs = distances(describe(others), [take])
+            scores.extend(costs.get("mean_distance", []))
+        if len(scores) < MIN_TAKES:
+            continue
+        mid = statistics.median(scores)
+        mad = statistics.median(abs(v-mid) for v in scores)
+        if mad > 0:
+            group["retry"] = dict(n=len(scores), median=mid, mad=mad, multiplier=retry_mad,
+                                  limit=round(mid + retry_mad * 1.4826 * mad, 5))
+    return profile
 
 
 def evaluate(rows, trial, options):
@@ -109,6 +134,7 @@ def build(manifest):
         return data
 
     rows, seen, selected, sources, excluded = [], set(), {}, {}, []
+    rejected = set(config.get("exclude_sha256", []))
     for project, path in config["projects"].items():
         folder = root / path
         film = folder / "film.json"
@@ -125,6 +151,9 @@ def build(manifest):
                 raise ValueError(f"Unknown prompt for {project}/{line}")
             mood = prompts[prompt]
             data = inspect(project, rec)
+            if digest in rejected:
+                excluded.append(dict(project=project, line=line, reason="excluded by listener"))
+                continue
             if digest in seen or "pitch_hz" not in data["metrics"]:
                 reason = "duplicate" if digest in seen else "pitch unavailable"
                 excluded.append(dict(project=project, line=line, reason=reason))
@@ -148,9 +177,10 @@ def build(manifest):
                 raise ValueError(f"Listening choice and installed take disagree: {trial['line']}")
             options.append(dict(label=option["label"], mood=prompts[option["prompt_sha256"]], **data))
         trials.append(evaluate(rows, trial, options))
+    moods = calibrate(rows, config["retry_mad"]) if "retry_mad" in config else describe(rows)
     return {"version": 1, "language": language, "manifest_sha256": sha(manifest),
             "project_sha256": sources, "prompts": prompts, "reference_n": len(rows),
-            "excluded": excluded, "moods": describe(rows), "summary": summary(trials), "trials": trials}
+            "excluded": excluded, "moods": moods, "summary": summary(trials), "trials": trials}
 
 
 def main():

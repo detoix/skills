@@ -158,3 +158,72 @@ for i, line in enumerate(lines, 1):
         (self.audio/"takes/output_002.wav").write_bytes(b"edited")
         run(expected=1)
         self.assertFalse((self.audio/"auto_004").exists())
+
+    def test_initial_prosody_retry_and_shared_checks(self):
+        self.make_film("en", "We go.")
+        config = json.loads((self.root/"film.json").read_text())
+        config["voice_library"] = "library"
+        (self.root/"film.json").write_text(json.dumps(config))
+        self.run_script("script.py")
+        profiles = self.root/"library/profiles"
+        profiles.mkdir(parents=True)
+        stats = {k: dict(n=20, median=v, mad=1 if k=="pitch_hz" else 100)
+                 for k,v in dict(pitch_hz=120, pitch_range_st=0, energy_range_db=0,
+                                 high_low_db=0, voiced_fraction=1, pause_fraction=0).items()}
+        profile = dict(version=1,language="en",prompts={"sample":"calm"},
+                       moods={"calm": dict(metrics=stats,retry={"limit":2})})
+        (profiles/"en.json").write_text(json.dumps(profile))
+        (self.tools/"asr.py").write_text("""
+import hashlib
+from pathlib import Path
+ROOT = Path(__file__).resolve().parents[1]
+def language(): return "en"
+def sha256(p): return hashlib.sha256(p.read_bytes()).hexdigest()
+def transcribe(paths, verbose=False):
+    rows = []
+    for path in paths:
+        word = "Stay" if path.name=="output_002.wav" else "We"
+        rows.append(dict(path=str(path),text=word+" go.",words=[dict(w=word,s=.1,e=.6,p=.8),dict(w="go.",s=.6,e=1.6,p=.9)],
+                         sha256=sha256(path),cached=True,transcribe_seconds=0))
+    return rows,{"model":"fixture"}
+""")
+        fake = self.root/"fake/scripts"
+        fake.mkdir(parents=True)
+        (fake/"narrate.py").write_text("""
+import json, sys, hashlib
+from pathlib import Path
+import numpy as np
+import soundfile as sf
+if '--plan' in sys.argv: sys.exit(0)
+folder = Path(sys.argv[sys.argv.index('--out')+1])
+lines = json.loads(Path(sys.argv[sys.argv.index('--lines')+1]).read_text())
+takes = {}
+for i,line in enumerate(lines,1):
+    hz = 190 if folder.name=='auto_001' else 118+i
+    x = .2*np.sin(2*np.pi*hz*np.arange(32000)/16000)
+    out = folder/f'output_{i:03d}.wav'
+    sf.write(out,np.pad(x,(1600,0)),16000)
+    takes[line['id']] = dict(text=line['say'],direction=line['direction'],
+        sha256=hashlib.sha256(out.read_bytes()).hexdigest(),
+        generation=dict(prompt_mood='calm',prompt_sha256='sample'))
+(folder/'provenance.json').write_text(json.dumps(dict(takes=takes)))
+""")
+        subprocess.run([sys.executable,"-B",self.tools/"auto_voice.py"], cwd=self.root, check=True,
+                       stdout=subprocess.PIPE, env={**os.environ,"TTS_SKILL":str(fake.parent),
+                                                    "TTS_PYTHON":sys.executable})
+        load = lambda name: json.loads((self.audio/name).read_text())
+        first = load("auto_001/checks.json")["s1_01"]
+        final = load("variants_check.json")["s1_01"]
+        self.assertTrue(first["retry"])
+        self.assertEqual(first["candidates"][0]["prosody"]["reasons"], ["atypical_delivery"])
+        self.assertFalse(final["retry"])
+        self.assertEqual(len(final["candidates"]),4)
+        self.assertEqual(first["candidates"][0]["prosody"], final["candidates"][0]["prosody"])
+        self.assertTrue(final["candidates"][2]["edits"])
+        for candidate in final["candidates"]:
+            self.assertIn("pitch_hz",candidate["metrics"])
+            self.assertIn("p10",candidate["asr"])
+            self.assertIn("distance",candidate["prosody"])
+        self.run_script("check_takes.py")
+        selected = next(c for c in final["candidates"] if c["variant"]==final["pick"])
+        self.assertEqual(load("check.json")["lines"][0]["prosody"],selected["prosody"])

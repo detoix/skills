@@ -146,6 +146,54 @@ def measure(x, rate, contour=False):
     return result
 
 
+def add_word_evidence(result, words, key=None):
+    """Use the same confidence and timing diagnostics for cached and live ASR."""
+    words = [w for w in words if isinstance(w.get("p"), (int, float))
+             and 0 <= w["p"] <= 1]
+    if words:
+        weakest = min(words, key=lambda w: w["p"])
+        overlaps = []
+        for pause in result["pauses"]:
+            middle = pause["start_s"] + pause["duration_s"]/2
+            for word in words:
+                if word.get("s", math.inf)+.05 < middle < word.get("e", -math.inf)-.05:
+                    overlaps.append({"at_s": round(middle, 3), "word": word.get("w")})
+        result["asr"] = {"pause_midpoints_in_words": overlaps,
+                         "key": key,
+                         "p10": round(float(np.percentile([w["p"] for w in words], 10)), 4),
+                         "weakest": {k: weakest.get(k) for k in ("w", "s", "e", "p")}}
+
+
+def short_word_pause(pauses, text, words):
+    """Longest pause aligned to a short word without a scripted break.
+
+    Require agreement on token boundaries. ASR times are approximate and may
+    straddle a silence. Skip ambiguous punctuation or unaligned scripts.
+    """
+    tokens = text.split()
+    if len(tokens) != len(words) or len(words) < 2:
+        return None
+    boundaries = []
+    for i, (left, right) in enumerate(zip(words, words[1:])):
+        if not all(isinstance(t, (float, int)) and math.isfinite(t)
+                   for t in (left.get("s"), left.get("e"), right.get("s"))):
+            return None
+        boundaries.append(((left["e"] + right["s"]) / 2, i))
+    best = None
+    for p in pauses:
+        center = p["start_s"] + p["duration_s"]/2
+        boundary, i = min(boundaries, key=lambda b: abs(b[0]-center))
+        token = tokens[i]
+        # A timestamp entirely within silence cannot locate the spoken token.
+        if (words[i]["s"] < p["start_s"] and abs(boundary-center) <= .12
+                and token.isalpha() and len(token) <= 3
+                and token.casefold() == words[i]["w"].casefold()
+                and tokens[i+1][0].isalnum()
+                and (best is None or p["duration_s"] > best["duration_s"])):
+            best = dict(p, after_index=i+1)
+    return best
+
+
 def analyze(path, cache=None, language=None, contour=False, expected_hash=None):
     digest = hashlib.sha256(path.read_bytes()).hexdigest()
     if expected_hash and digest != expected_hash:
@@ -154,20 +202,7 @@ def analyze(path, cache=None, language=None, contour=False, expected_hash=None):
     if cache and (cache / (digest + ".json")).is_file():
         record = json.loads((cache / (digest + ".json")).read_text(encoding="utf-8"))
         if record.get("sha256") == digest and (not language or record.get("key", {}).get("language") == language):
-            words = [w for w in record["words"] if isinstance(w.get("p"), (int, float))
-                     and 0 <= w["p"] <= 1]
-            if words:
-                weakest = min(words, key=lambda w: w["p"])
-                overlaps = []
-                for pause in result["pauses"]:
-                    middle = pause["start_s"] + pause["duration_s"]/2
-                    for word in words:
-                        if word.get("s", math.inf)+.05 < middle < word.get("e", -math.inf)-.05:
-                            overlaps.append({"at_s": round(middle, 3), "word": word.get("w")})
-                result["asr"] = {"pause_midpoints_in_words": overlaps,
-                                 "key": record.get("key"),
-                                 "p10": round(float(np.percentile([w["p"] for w in words], 10)), 4),
-                                 "weakest": {k: weakest.get(k) for k in ("w", "s", "e", "p")}}
+            add_word_evidence(result, record["words"], record.get("key"))
     return result
 
 

@@ -62,7 +62,7 @@ def generate(command, targets, variants, retries, profile):
         subprocess.run([*command, "--lines", folder/"lines.json", "--out", folder], cwd=ROOT, check=True)
         collect(lines, folder, targets, history, candidates, generated=True)
         reports, picks = select(targets, candidates, profile)
-        pending = {lid for lid, row in reports.items() if not row["clean"]}
+        pending = {lid for lid, row in reports.items() if row["retry"]}
         write(folder / "checks.json", reports)
     return reports, picks
 
@@ -86,6 +86,9 @@ def listen(scenes, report):
         lines.append(dict(id=lid, start=line["start"], end=line["end"], text=line["text"],
                           sha256=row["sha256"], review=review))
         if review:
+            pick = next((c for c in row.get("candidates", []) if c["sha256"] == row["sha256"]), None)
+            evidence = pick["prosody"] if pick else choice.get("prosody", {})
+            lines[-1]["prosody"] = evidence.get("reasons", [])
             print(f"REVIEW {line['start']:.2f}s {lid} — {line['text']}")
     write(AUDIO / "review.json", dict(sha256=asr.sha256(path), lines=lines))
     print(f"Listening file: {path} ({sum(l['review'] for l in lines)} lines to check)")
@@ -116,6 +119,8 @@ def main():
     library = (ROOT / config["voice_library"]).expanduser().resolve()
     profile = load_profile(library, config["language"])
     print("Mood profile:", profile["sha256"] if profile else "none, using word and audio checks")
+    if profile:
+        print("Moods with prosody retries:", sorted(m for m, g in profile["moods"].items() if "retry" in g))
     targets, kept, audio_files = prepare(narr, scenes, redo)
     files.update(audio_files)
     if redo:
