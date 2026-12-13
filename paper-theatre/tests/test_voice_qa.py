@@ -81,3 +81,80 @@ def transcribe(paths, verbose=False):
         self.assertEqual(check["lines"][0]["heard"], "Two words.")
         self.run_script("check_takes.py", "--takes", "audio/batch", "--against", "audio/takes")
         self.assertEqual(json.loads((takes/"check.json").read_text())["waveform_flags"], 1)
+
+    def test_auto_batches_retry_only_failed_lines_and_preserve_installed_takes(self):
+        self.make_film("en", "One.")
+        (self.root/"script.md").write_text("## 1. Pilot\n(calm)One.\n## 2. Next\n(calm)Two.\n(calm)Three.\n")
+        config = json.loads((self.root/"film.json").read_text())
+        config["voice_library"] = "bank-root"
+        (self.root/"film.json").write_text(json.dumps(config))
+        self.run_script("script.py")
+        (self.tools/"asr.py").write_text("""
+import hashlib
+from pathlib import Path
+import soundfile as sf
+ROOT = Path(__file__).resolve().parents[1]
+def language(): return "en"
+def sha256(p): return hashlib.sha256(p.read_bytes()).hexdigest()
+def transcribe(paths, verbose=False):
+    results = []
+    for path in paths:
+        n = round(sf.info(path).duration*100)
+        text = {100: "One", 110: "Two", 120: "Three"}.get(n, "Wrong")
+        results.append(dict(path=str(path), text=text, words=[dict(w=text, s=.1, e=.8)],
+                            sha256=sha256(path), cached=True, transcribe_seconds=0))
+    return results, {"model":"fixture"}
+""")
+        fake = self.root/"fake/scripts"
+        fake.mkdir(parents=True)
+        (fake/"narrate.py").write_text("""
+import json, sys, hashlib
+from pathlib import Path
+import numpy as np
+import soundfile as sf
+if '--plan' in sys.argv:
+    sys.exit(0)
+assert '--seed' not in sys.argv
+folder = Path(sys.argv[sys.argv.index('--out')+1])
+lines = json.loads(Path(sys.argv[sys.argv.index('--lines')+1]).read_text())
+takes = {}
+for i, line in enumerate(lines, 1):
+    key = line['id']
+    n = 100 if line['say']=='One.' else 110 if line['say']=='Two.' and folder.name=='auto_002' else 130
+    y = np.random.default_rng(i).normal(0,.1,n*160-3200)
+    if line['say']=='Three.' and folder.name=='auto_001':
+        y *= 0
+    file = folder/f'output_{i:03d}.wav'
+    sf.write(file, np.pad(y,1600), 16000)
+    takes[key] = dict(file=str(file), sha256=hashlib.sha256(file.read_bytes()).hexdigest(),
+                      text=line['say'],direction=line['direction'])
+(folder/'provenance.json').write_text(json.dumps(dict(takes=takes)))
+""")
+        def run(*args, expected=0):
+            res = subprocess.run([sys.executable, "-B", self.tools/"auto_voice.py", *args], cwd=self.root,
+                                 capture_output=True, text=True, env={**os.environ, "TTS_SKILL":str(fake.parent),
+                                                                       "TTS_PYTHON":sys.executable})
+            self.assertEqual(res.returncode, expected, res.stdout + res.stderr)
+        run("--plan")
+        self.assertFalse((self.audio/"auto_001").exists())
+        run()
+        load = lambda name: json.loads((self.audio/name).read_text())
+        self.assertEqual(len(load("auto_001/lines.json")), 3)
+        self.assertEqual([x["say"] for x in load("auto_002/lines.json")], ["Two."]*3+["Three."]*3)
+        self.assertFalse((self.audio/"auto_003").exists())
+        self.assertTrue(load("variants_check.json")["s2_01"]["clean"])
+        self.assertEqual(load("variants_check.json")["s2_02"]["ranking"]["method"], "review")
+        self.assertEqual([r["review"] for r in load("review.json")["lines"]], [False,False,True])
+        self.assertTrue((self.audio/"review.wav").is_file())
+        self.assertFalse((self.root/"film/timeline.json").exists())
+        selected = (self.audio/"takes/selection.json").read_bytes()
+        run()
+        self.assertEqual((self.audio/"takes/selection.json").read_bytes(), selected)
+        self.assertFalse((self.audio/"auto_003").exists())
+        run("--redo","s2_01","--retries","0",expected=2)
+        self.assertTrue(load("variants_check.json")["s2_01"]["preserved_previous"])
+        self.assertEqual((self.audio/"takes/selection.json").read_bytes(), selected)
+        self.assertEqual(len(load("auto_003/lines.json")), 3)
+        (self.audio/"takes/output_002.wav").write_bytes(b"edited")
+        run(expected=1)
+        self.assertFalse((self.audio/"auto_004").exists())

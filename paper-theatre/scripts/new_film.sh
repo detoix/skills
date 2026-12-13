@@ -6,7 +6,7 @@ set -euo pipefail
 dir="$1"; title="$2"; slug="$3"; lang="$4"; palette="$5"; scene1="${6:-Opening}"
 skill="$(cd "$(dirname "$0")/.." && pwd)"
 tts="${TTS_SKILL:-$skill/../tts}"
-modules=(take_qa pronunciation pronunciation_pl)
+modules=(take_qa pronunciation pronunciation_pl prosody voice_profile take_selection)
 for module in "${modules[@]}"; do
   if [ ! -f "$tts/scripts/$module.py" ]; then
     echo "Missing TTS module $module.py. Set TTS_SKILL to the tts skill directory." >&2

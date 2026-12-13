@@ -4,21 +4,28 @@
 
 1. Point `film.json` → `voice_library` at the channel's voice library; `voice_moods` names a mood for lines whose direction does not settle it.
 2. After `python3 tools/script.py`, ask the `tts` skill to plan `audio/narration.json` against the library. That only reads the library. For a mood it reports missing, it makes candidates, the user chooses by ear and the choice joins the library for later films. A channel with no library starts one the same way, with a reference the user picked by ear.
-3. Have the `tts` skill narrate `audio/narration.json` into `audio/takes/`, with provenance in `audio/provenance.json`, in one run for the whole film. Lines whose accent the model easily gets wrong — a negation with a short verb ending a sentence, a contrast, a foreign name, the channel's name — get 3–4 variants in the same run. Wrap long jobs in `tools/clock.py run`. Run the TTS skill's `scripts/narrate.py` with the TTS skill's own `.venv/bin/python`. Read the TTS instructions for runtime setup.
-4. Check every take with `tools/check_takes.py`: word by word against the spoken text, report in `audio/check.json`, read as below. Every unresolved word edit goes back to the `tts` skill for 3–4 new variants in one run, and the check repeats until a variant is heard word for word or every variant fails on the same word (then a phonetic spelling in `film.json` → `spoken` and another run). The user picks by ear, from one file (the variants in order, numbered by short beeps) before the scenes are built, each line recognition cannot settle: an accent, a word still heard differently. No measurement settles an accent, and no variant of such a line is picked without the user.
+3. Run the automatic driver with the paper-theatre audio interpreter described below. Set `TTS_SKILL` if the TTS skill lives outside `~/.codex/skills/tts`. Its interpreter defaults to `$TTS_SKILL/.venv/bin/python`; override with `TTS_PYTHON` if needed. From the film root, use the same scene selection for planning and generation.
 
-The TTS skill owns the common checks. `new_film.sh` copies `take_qa.py`, `pronunciation.py` and `pronunciation_pl.py` into the film tools to keep each project reproducible. Make changes to these modules in `tts/scripts/`. The film owns the ASR cache, candidate selection, reports and the user's choices. Keep voice assets and channel-specific spellings in the channel project.
+```bash
+"$FILM_PYTHON" tools/auto_voice.py --plan
+"$FILM_PYTHON" tools/clock.py run narration -- "$FILM_PYTHON" tools/auto_voice.py
+```
+
+For a pilot add `--scenes 1` to both driver calls. Only generate approved scenes. For a complete approved script the default processes all scenes and keeps previously installed takes with matching hashes, words and directions. A stale selection needs inspection before a deliberate repair. Set `--variants 3` for several initial takes when desired.
+
+4. One attempt per new line goes into a numbered `audio/auto_NNN/` folder with its lines, provenance and checks. Failed words and waveform flags get one extra batch of three independent full-line attempts each. Use `--retries 0` to skip this round or `--retries 2` for two rounds. Valid independent candidates with no flags or word edits are preferred. Among clean variants the TTS selector uses the matching library profile in `profiles/<language>.json`. Without usable statistics the first clean candidate wins. No prosody score causes regeneration.
+
+5. Listen to `audio/review.wav`, assembled with the same voice edits as the film. Share this one file with `audio/review.json` timestamps for any residual issues. Check the first and last words, numbers, unusual spellings and acting in context. A review fallback remains provisional until heard. If no usable audio exists or a repair has failed, the command exits with an error. Rebuild the film audio without `--reuse` after changes.
+
+Keep `audio/variants_check.json`, `audio/takes/selection.json`, `audio/provenance.json` and batch inputs with the project. Include the listening WAV in the project's review files. The film owns the ASR cache, installation, reports and listening copy. The TTS skill owns the common checks, ranking and measurements. `new_film.sh` snapshots these modules from `tts/scripts/` into the film for reproducibility. Keep channel data in the voice library.
 
 Use the actual narration language in `film.json`. The optional `tools/spoken_rules.py` rebuilds `spoken_by_line` from the script and global spellings for Polish only. Run it before adding manual line overrides, then run `tools/script.py`. The script verifies that the caption text has not changed. For other languages use the film's own spoken spellings.
 
 ## Retakes
 
-- Keep the original and the retakes in separate directories under `audio/`. Omit `--seed` for a new attempt. Regenerate the whole line.
-- For batches with variant IDs such as `s1_01__v2`, run `python3 tools/check_variants.py --batch audio/batch.json:audio/voice_raw --batch audio/retakes_1_batch.json:audio/retakes_1`. Include earlier batches for duplicate detection. Review `audio/variants_check.json` before using `--install`. Protect existing listening choices with `--keep id1,id2`. Installation includes flagged fallback choices that still require review.
-- Use `tools/stress_check.py lines.json takes_dir --word DNA` for a three-syllable acronym. Only Polish accepts the split Polish letter names. The check needs three nuclei and reliable pitch on the final two syllables. Leave uncertain cases to the listener.
-
-- Have the `tts` skill narrate only the lines the user flagged into `audio/retakes_X`, in one run. `tools/check_takes.py --takes audio/retakes_X --against audio/takes` checks them next to the takes they would replace and writes `audio/retakes_X/comparison.wav` (old, then new, per line) for the user to hear.
-- Copy accepted takes into `audio/takes/output_NNN.wav`, keeping the old ones as `output_NNN_vK.wav`, record the choice in a JSON next to them.
+- For feedback by time, identify the line in `audio/review.json`. Run `"$FILM_PYTHON" tools/auto_voice.py --redo s1_01,s1_03` after any script or spoken spelling corrections. This targets only those IDs, defaults to three fresh takes each and preserves old audio and provenance. A failed repair leaves the prior recording in place. For a partial project select the same scenes as the pilot.
+- To inspect imported batches use `tools/check_variants.py --batch audio/batch.json:audio/voice_raw`. This is a separate manual import path. Protect existing choices with `--keep id1,id2` and use `--install` only for intentional replacements. Use `tools/check_takes.py` for a standalone word and waveform report.
+- For optional diagnostics use `tools/stress_check.py lines.json takes_dir --word DNA` on a three-syllable acronym. Only Polish accepts the split Polish letter names.
 
 ## Timeline and mix (`tools/build_audio.py`)
 
@@ -32,7 +39,7 @@ Use the actual narration language in `film.json`. The optional `tools/spoken_rul
 ## Reading the check
 
 - `audio/check.json` keeps three records per line: the caption text, the spoken text and the literal hypothesis of free transcription (no expected text as a prompt). Never replace the hypothesis with expected words.
-- Retake unresolved substitutions, omissions, insertions and repetitions. Pure word splits and joins stay visible in `display_matches`. Review ambiguous boundaries and numbers heard as digits by ear.
+- The automatic driver retries unresolved substitutions, omissions, insertions and repetitions within its budget. Pure word splits and joins stay visible in `display_matches`. Review ambiguous boundaries and numbers heard as digits by ear.
 - Check `qa.flags` alongside the transcript. Discard invalid audio and duplicate attempts. A shared opening may have a different ending. Check short edge margins in the raw take before editing. A warning alone does not establish a cut. Prefer a complete independent take with the same words.
 - Report what to hear with the version and time in the full film, tied to the selected audio hashes; rebuild the times after an edit changes the timeline.
 - Alignment can start a word inside silence after a pause: check those onsets before deriving captions and scene cues.

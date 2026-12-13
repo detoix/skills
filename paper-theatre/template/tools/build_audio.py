@@ -299,7 +299,7 @@ def selected_provenance(path, line, records):
     return {"sha256": digest, "provenance": provenance}
 
 
-def build_voice(scenes, takes_dir):
+def build_voice(scenes, takes_dir, *, preview=False):
     narr = [l for l in json.loads((ROOT / "audio/narration.json").read_text(encoding="utf-8"))]
     index = {l["id"]: k + 1 for k, l in enumerate(narr)}
     use = [l for l in narr if l["scene"] in scenes]
@@ -369,6 +369,8 @@ def build_voice(scenes, takes_dir):
         i = int(t0 * SR)
         vo[i:i + len(x)] += x
     tl = {"fps": 30, "duration": total, "lines": lines}
+    if preview:
+        return tl, vo[: int(total * SR)]
     (ROOT / "film/timeline.json").write_text(json.dumps(tl, ensure_ascii=False, indent=1), encoding="utf-8")
     (ROOT / "audio/manifest.json").write_text(json.dumps({
         "generation": "See matching per-take provenance; unverified settings remain unknown",

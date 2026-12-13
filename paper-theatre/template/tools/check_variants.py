@@ -1,125 +1,159 @@
 #!/usr/bin/env python3
-"""Checks every candidate take of every line (batch runs and their variants) word by word, picks a take per line and
-installs the picks as audio/takes/output_NNN.wav (narration order) with their provenance.
-
-  python3 tools/check_variants.py --batch audio/voice_batch_v2.json:audio/voice_v2 --batch audio/voice_batch.json:audio/voice_raw \
-      --keep s1_01,s1_03,s1_05,s1_06 [--install]
-
-- a batch is a lines file (ids like s2_07 or s2_07__v3, in output order) and the folder of its output_NNN.wav and provenance.json
-- a candidate counts only if its provenance text and direction match the current narration (audio/narration.json)
-- --keep: lines whose current audio/takes pick stays as it is (chosen earlier by ear)
-- choose an independent, complete take when possible. Flag unresolved lines for listening.
-- writes audio/variants_check.json; with --install copies the picks into audio/takes (an old different take is kept as
-  output_NNN_vK.wav), updates audio/takes/selection.json and audio/provenance.json
-"""
+"""Check archived narration batches or install their selections. See auto_voice.py for new work."""
 import argparse
-import hashlib
 import json
-import shutil
-import sys
 from pathlib import Path
+import shutil
+import tempfile
 
-ROOT = Path(__file__).resolve().parent.parent
-sys.path.insert(0, str(ROOT / "tools"))
-import asr  # noqa: E402
-from check_takes import compare  # noqa: E402
-from take_qa import TakeHistory
+import soundfile as sf
+
+import asr
+from check_takes import compare
+from prosody import measure
+from take_qa import TakeHistory, read_mono
+from take_selection import choose, clean, load_profile
+
+ROOT = Path(__file__).resolve().parents[1]
+AUDIO = ROOT / "audio"
+TAKES = AUDIO / "takes"
 
 
-def sha(p):
-    return hashlib.sha256(Path(p).read_bytes()).hexdigest()
+def read(path, default=None):
+    if default is not None and not path.exists():
+        return default
+    return json.loads(path.read_text(encoding="utf-8"))
+
+
+def write(path, data):
+    with tempfile.NamedTemporaryFile("w", dir=path.parent, encoding="utf-8", delete=False) as f:
+        json.dump(data, f, ensure_ascii=False, indent=1, allow_nan=False)
+    Path(f.name).replace(path)
+
+
+def collect(lines, folder, targets, history, candidates, generated=False):
+    """Validate metadata and raw audio before submitting a single ASR batch."""
+    records = read(folder / "provenance.json")["takes"]
+    todo = []
+    for i, entry in enumerate(lines, 1):
+        variant = entry["id"]
+        lid = variant.split("__", 1)[0]
+        if lid not in targets:
+            continue
+        path = folder / f"output_{i:03d}.wav"
+        line, rec = targets[lid], records.get(variant)
+        if not (rec and path.is_file() and rec.get("text") == line["say"]
+                and rec.get("direction") == line.get("direction") and rec.get("sha256") == asr.sha256(path)):
+            if generated:
+                raise ValueError(f"Generated file or provenance mismatch: {path}")
+            continue
+        gen = rec.get("generation") or {}
+        if line.get("mood") and gen.get("prompt_mood") != line["mood"]:
+            if generated:
+                raise ValueError(f"Unexpected mood: {variant}")
+            continue
+        try:
+            qa = history.inspect(line["say"], path, rec["sha256"])
+        except sf.LibsndfileError:
+            qa = {"flags": ["invalid_audio"]}
+        if generated:
+            # The generator also knows previous runs outside this invocation.
+            prior = rec.get("qa", {})
+            if "match" in prior and "match" not in qa:
+                qa["match"] = prior["match"]
+                qa["flags"].append(prior["match"]["kind"])
+        c = dict(variant=variant, file=str(path.relative_to(ROOT)), provenance=rec, sha256=rec["sha256"],
+                 qa=qa, mood=gen.get("prompt_mood"), prompt_sha256=gen.get("prompt_sha256"), metrics={})
+        candidates[lid].append(c)
+        if "invalid_audio" not in qa["flags"]:
+            todo.append((path, line, c))
+    if not todo:
+        return
+    results, _ = asr.transcribe([p for p, _, _ in todo], verbose=False)
+    for (path, line, candidate), result in zip(todo, results, strict=True):
+        if result["sha256"] != candidate["sha256"]:
+            raise ValueError(f"ASR result does not match {path}")
+        candidate.update(compare(line, result["words"]), heard=result["text"])
+        if clean(candidate):
+            candidate["metrics"] = measure(*read_mono(path))["metrics"]
+
+
+def select(targets, candidates, profile):
+    report, picks = {}, {}
+    for lid, line in targets.items():
+        options = candidates[lid]
+        best, ranking = choose(options, profile)
+        public = [{k: v for k, v in c.items() if k != "provenance"} for c in options]
+        row = dict(say=line["say"], candidates=public, ranking=ranking)
+        if best is None:
+            row.update(missing=True, clean=False)
+        else:
+            picks[lid] = best
+            row.update(pick=best["variant"], clean=clean(best), sha256=best["sha256"])
+        report[lid] = row
+    return report, picks
+
+
+def install(narr, picks, report):
+    TAKES.mkdir(parents=True, exist_ok=True)
+    sel_path, prov_path = TAKES / "selection.json", AUDIO / "provenance.json"
+    sel = read(sel_path, {"choices": {}})
+    prov = read(prov_path, {})
+    prov.setdefault("takes", {})
+    index = {line["id"]: i for i, line in enumerate(narr, 1)}
+    for lid, c in picks.items():
+        dst = TAKES / f"output_{index[lid]:03d}.wav"
+        src = ROOT / c["file"]
+        if asr.sha256(src) != c["sha256"]:
+            raise ValueError(f"Changed candidate: {src}")
+        if dst.exists() and asr.sha256(dst) != c["sha256"]:
+            k = 1
+            while dst.with_stem(f"{dst.stem}_v{k}").exists():
+                k += 1
+            old = dst.with_stem(f"{dst.stem}_v{k}")
+            shutil.copyfile(dst, old)
+            sel.setdefault("history", []).append(dict(id=lid, file=str(old.relative_to(ROOT)),
+                sha256=asr.sha256(old), choice=sel["choices"].get(lid), provenance=prov["takes"].get(lid)))
+        if src != dst:
+            with tempfile.NamedTemporaryFile(dir=TAKES, delete=False) as tmp:
+                with src.open("rb") as f:
+                    shutil.copyfileobj(f, tmp)
+            Path(tmp.name).replace(dst)
+        sel["choices"][lid] = dict(selected=c["variant"], source_file=c["file"], sha256=c["sha256"],
+                                    check="passed" if report[lid]["clean"] else "review",
+                                    qa=c["qa"], ranking=report[lid]["ranking"])
+        prov["takes"][lid] = {**c["provenance"], "file": str(dst.relative_to(ROOT)), "source_file": c["file"]}
+    write(sel_path, sel)
+    write(prov_path, prov)
 
 
 def main():
-    ap = argparse.ArgumentParser()
+    ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument("--batch", action="append", required=True, help="lines.json:folder")
     ap.add_argument("--keep", default="")
     ap.add_argument("--install", action="store_true")
-    a = ap.parse_args()
-    narr = json.loads((ROOT / "audio/narration.json").read_text(encoding="utf-8"))
-    by_id = {l["id"]: l for l in narr}
-    keep = {k for k in a.keep.split(",") if k}
-    cands = {l["id"]: [] for l in narr}
-    for spec in a.batch:
-        lines_path, folder = spec.split(":")
-        lines = json.loads((ROOT / lines_path).read_text(encoding="utf-8"))
-        prov = json.loads((ROOT / folder / "provenance.json").read_text(encoding="utf-8")).get("takes", {})
-        for i, e in enumerate(lines):
-            base = e["id"].split("__")[0]
-            p = ROOT / folder / f"output_{i + 1:03d}.wav"
-            l = by_id.get(base)
-            rec = prov.get(e["id"])
-            if l is None or base in keep or not p.exists() or rec is None:
-                continue
-            if rec.get("text") != l["say"] or rec.get("direction") != l["direction"] or rec.get("sha256") != sha(p):
-                continue
-            cands[base].append({"variant": e["id"], "file": str(p.relative_to(ROOT)), "provenance": rec})
-    todo = [(lid, c) for lid, cs in cands.items() for c in cs]
-    results, _ = asr.transcribe([ROOT / c["file"] for _, c in todo], verbose=False)
+    args = ap.parse_args()
+    narr = read(AUDIO / "narration.json")
+    keep = set(filter(None, args.keep.split(",")))
+    if keep - {l["id"] for l in narr}:
+        ap.error("Unknown --keep IDs")
+    targets = {l["id"]: l for l in narr if l["id"] not in keep}
+    candidates = {k: [] for k in targets}
     history = TakeHistory()
-    for (lid, c), r in zip(todo, results):
-        c["qa"] = history.inspect(by_id[lid]["say"], ROOT / c["file"], r["sha256"])
-        c["heard"] = r["text"]
-        c.update(compare(by_id[lid], r["words"]))
-    report, picks = {}, {}
-    for l in narr:
-        lid = l["id"]
-        if lid in keep:
-            report[lid] = {"kept": True}
-            continue
-        cs = cands[lid]
-        if not cs:
-            report[lid] = {"missing": True}
-            continue
-        usable = [c for c in cs if not {"invalid_audio", "identical", "near_duplicate"}.intersection(c["qa"]["flags"])]
-        candidates = [{k: c[k] for k in ("variant", "file", "heard", "wer", "first_word_ok", "edits",
-                                          "display_matches", "qa")} for c in cs]
-        if not usable:
-            report[lid] = {"missing": True, "candidates": candidates}
-            continue
-        best = min(usable, key=lambda c: (not c["first_word_ok"], c["wer"], len(c["qa"]["flags"])))
-        clean = not best["edits"] and best["first_word_ok"] and not best["qa"]["flags"]
-        picks[lid] = best
-        report[lid] = {"pick": best["variant"], "clean": bool(clean), "say": l["say"],
-                       "candidates": candidates}
-    (ROOT / "audio/variants_check.json").write_text(json.dumps(report, ensure_ascii=False, indent=1), encoding="utf-8")
-    flagged = [lid for lid, r in report.items() if r.get("pick") and not r["clean"]]
-    missing = [lid for lid, r in report.items() if r.get("missing")]
-    print(f"lines {len(narr)}, picked {len(picks)}, kept {len(keep)}, passed text and audio checks {len(picks) - len(flagged)}")
-    for lid in flagged:
-        r = report[lid]
-        print(f"FLAG {lid}: best {r['pick']}")
-        for c in r["candidates"]:
-            print(f"   {c['variant']:12s} WER {c['wer']:.2f} {'' if c['first_word_ok'] else 'FIRST '}| " +
-                  "; ".join(f"{e['expected']}→{e['heard']}" for e in c["edits"]), c["qa"]["flags"])
-    if missing:
-        print("MISSING", ", ".join(missing))
-    if not a.install:
-        return
-    takes = ROOT / "audio/takes"
-    takes.mkdir(parents=True, exist_ok=True)
-    sel_path = takes / "selection.json"
-    sel = json.loads(sel_path.read_text(encoding="utf-8")) if sel_path.exists() else {"choices": {}}
-    prov_path = ROOT / "audio/provenance.json"
-    prov = json.loads(prov_path.read_text(encoding="utf-8")) if prov_path.exists() else {}
-    prov.setdefault("takes", {})
-    index = {l["id"]: i + 1 for i, l in enumerate(narr)}
-    for lid, c in picks.items():
-        dst = takes / f"output_{index[lid]:03d}.wav"
-        src = ROOT / c["file"]
-        if dst.exists() and sha(dst) != sha(src):
-            k = 1
-            while (takes / f"output_{index[lid]:03d}_v{k}.wav").exists():
-                k += 1
-            dst.rename(takes / f"output_{index[lid]:03d}_v{k}.wav")
-        shutil.copyfile(src, dst)
-        sel["choices"][lid] = {"selected": c["variant"], "source_file": c["file"], "sha256": sha(dst),
-                               "check": "passed" if report[lid]["clean"] else "best of variants, to be heard", "qa": c["qa"]}
-        prov["takes"][lid] = {**c["provenance"], "file": str(dst.relative_to(ROOT)), "source_file": c["file"]}
-    sel["note"] = "picks by the recogniser check (tools/check_variants.py); lines kept from earlier listening stay"
-    sel_path.write_text(json.dumps(sel, ensure_ascii=False, indent=1), encoding="utf-8")
-    prov_path.write_text(json.dumps(prov, ensure_ascii=False, indent=1), encoding="utf-8")
-    print(f"installed {len(picks)} takes into audio/takes")
+    for spec in args.batch:
+        lines, folder = spec.split(":", 1)
+        collect(read(ROOT / lines), ROOT / folder, targets, history, candidates)
+    library = read(ROOT / "film.json").get("voice_library")
+    profile = load_profile(ROOT / library if library else None, asr.language())
+    report, picks = select(targets, candidates, profile)
+    report.update({lid: {"kept": True} for lid in keep})
+    write(AUDIO / "variants_check.json", report)
+    print(f"Picked {len(picks)}, kept {len(keep)}. See audio/variants_check.json")
+    for lid in targets:
+        if not report[lid]["clean"]:
+            print("REVIEW" if lid in picks else "MISSING", lid, report[lid].get("pick", ""))
+    if args.install:
+        install(narr, picks, report)
 
 
 if __name__ == "__main__":

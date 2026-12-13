@@ -66,6 +66,12 @@ compilation time. FP16 execution can change a take, so keep the backend and prec
 review a representative sample. Performance depends on the device and batch size; no universal speedup
 is assumed. Do not publish model caches, reference voices, generated recordings or local benchmark logs.
 
+## Automatic narration in paper-theatre
+
+Use the generated film's `tools/auto_voice.py --plan` and then `tools/auto_voice.py` with the film audio interpreter. This driver calls this skill for synthesis, checks the literal recognition and raw signal, batches retries and builds one listening WAV. The default is one initial take plus three alternatives only for failed lines. Existing verified selections are retained. The standalone `narrate.py` command still produces raw batches.
+
+The [optional per-language voice profile](references/prosody.md) compares clean variants for the same mood and prompt. Without matching statistics the first clean candidate wins. Archive the checks, original takes and selection provenance with the project.
+
 ## Checking retakes
 
 Omit `--seed` for a fresh narration. Keep lines and batch directories together with their provenance files.

@@ -1,6 +1,6 @@
 ---
 name: tts
-description: "Generate local speech and voice clones with VoxCPM2: reuse a voice library, create only missing moods, then narrate scripts and compare retakes."
+description: "Generate local speech and voice clones with VoxCPM2: reuse a voice library, create only missing moods, then narrate scripts, check speech and select full-line retakes."
 ---
 
 # VoxCPM2 TTS
@@ -79,7 +79,7 @@ Outputs `output_001.wav`, etc. follow input-line order. Regenerate individual ta
 
 ## Narrate a script from the library
 
-`scripts/narrate.py` is this skill's interface for whole scripts: it takes the lines and a voice library, and callers need nothing else from here.
+`scripts/narrate.py` is this skill's interface for whole scripts: it takes the lines and a voice library, and the generator used by the paper-theatre automatic workflow.
 
 An ignored `.runtime/narrate.json` selects the native CLI when present. Explicit Python device or batching options select Python when `--engine` is omitted. Use `--engine python|native` to choose the engine or `--native-config` to select a native configuration. The [native runtime guide](references/native-vulkan.md) covers filtered 16 kHz prompt preparation, two-line LocDiT batching and selective Q8_0 weights.
 
@@ -106,9 +106,9 @@ Both narration backends record raw waveform measurements and warnings under `tak
 
 Check words, duration, finite samples, and clipping. Listen when audio inspection is available to judge expression and speaker identity; otherwise report the technical/content checks and leave listening judgment to the user.
 
-Compare free ASR against the intended spoken text **word by word** on clean takes. Every substitution, omission, insertion or repetition, even in an otherwise matching long line, gets new variants of that line before anyone listens; keep a variant the recogniser hears word for word. When every variant fails on the same word, give it a phonetic spelling, add it to the [known misreadings](references/misreadings.md) once it holds, and generate again. A word that still differs (music and short phrases can confuse recognition) goes to the listener, and so does what the recogniser cannot hear: a letter read by its name, stress.
+Compare the literal free ASR transcript word by word with the intended spoken text. Use the calling project's recogniser or the [standalone checks](README.md#optional-transcript-tools). For paper-theatre projects use the project's `tools/auto_voice.py` with its audio interpreter. It runs `narrate.py` in the TTS environment. Generate one take per new line and retry failed words or waveform checks together in a single extra batch of three variants per failed line. Preserve the wording and mood. Keep the prior choice when a requested replacement fails.
 
-Use the calling project's transcript check when available. See [optional transcript tools](README.md#optional-transcript-tools) for standalone pronunciation checks.
+Use [profile selection](references/prosody.md) to compare multiple clean attempts. The TTS module `take_selection.py` applies word and waveform checks first. A profile deviation alone never orders a retake. Keep channel data private. For a review of the narration, present one assembled file with times of residual issues. The user can request fixes by time. Do not ask them to pick individual variants by default.
 
 Place phrases at visual beats, cut grouped takes at pauses, and add silence for intentional spacing. Apply music ducking and playback gain in the mix. Direct emotion during generation; pitch/tempo processing is a separate editorial choice. Check boundaries, overlaps, final peaks, and exported media.
 
