@@ -76,8 +76,8 @@ The [optional per-language voice profile](references/prosody.md) compares clean 
 
 Omit `--seed` for a fresh narration. Keep lines and batch directories together with their provenance files.
 Each take records its actual seed and a `qa` object. The checks run locally on the original WAV. They never trim or modify it.
-The 10 ms RMS envelope estimates activity above −36 dB relative to its maximum. The report flags short margins
-before the first word and after the last word. Always listen before concluding a syllable is missing.
+The 10 ms RMS envelope estimates activity above −36 dB relative to its maximum. Activity within the first
+10 ms triggers a warning. The end margin is recorded for diagnostics only. Always listen before concluding a syllable is missing.
 
 An identical SHA-256 indicates a byte copy. For the same spoken text at the same sample rate, a waveform
 correlation of at least 0.995 over the first two seconds triggers a full comparison. With full correlation

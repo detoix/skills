@@ -141,7 +141,7 @@ class ProductionSelection(unittest.TestCase):
         self.assertIs(winner, opts[1])
         self.assertEqual(result["method"],"mean_distance")
         self.assertAlmostEqual(result["distance"], 2/(5*1.4826), places=5)
-        for flagged in [self.candidate(100,["short_end"]), self.candidate(100,errors=["edit"])]:
+        for flagged in [self.candidate(100,["short_start"]), self.candidate(100,errors=["edit"])]:
             self.assertIs(choose([flagged,*opts], profile)[0], opts[1])
         self.assertIsNone(choose([self.candidate(100,["identical"]),self.candidate(98,["invalid_audio"])],profile)[0])
         self.assertIs(choose(opts, None)[0], opts[0])

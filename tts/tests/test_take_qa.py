@@ -72,8 +72,11 @@ class AudioTests(unittest.TestCase):
             x = np.pad(tone, rate//10)
             self.assertEqual(edges(x, rate)["flags"], [])
             self.assertEqual(edges(x[rate//10:], rate)["flags"], ["short_start"])
-            self.assertEqual(edges(x[:-rate//10], rate)["flags"], ["short_end"])
-            self.assertEqual(edges(tone, rate)["flags"], ["short_start", "short_end"])
+            for tail_ms in (0, 5, 29, 30, 50):
+                result = edges(np.pad(tone, (rate//10, tail_ms*rate//1000)), rate)
+                self.assertEqual(result["flags"], [])
+                self.assertAlmostEqual(result["end_margin_ms"], max(0, tail_ms-5), delta=1)
+            self.assertEqual(edges(tone, rate)["flags"], ["short_start"])
         for x in (np.zeros(1), np.array([]), np.array([np.nan])):
             self.assertEqual(edges(x, 16000)["flags"], ["invalid_audio"])
 

@@ -101,7 +101,7 @@ For each run, `narrate.py` draws a seed range that avoids recorded seeds in the 
 Both narration backends record raw waveform measurements and warnings under `takes[id].qa` in the provenance file. Review these before picking a take.
 
 - Exclude `invalid_audio`, `identical` and `near_duplicate` from independent attempts. For `same_start` compare the endings separately and use another seed when the opening needs a fix.
-- `short_start` and `short_end` flag activity within 10 ms of the start or 30 ms of the end. Check the first and last words against the raw audio before fades. A short margin alone cannot prove truncation. Prefer a complete alternative with the same words. Review `peak_at_limit` for clipping.
+- `short_start` flags activity within 10 ms of the start. Check the first word against the raw audio before fades. The end margin is informational only. Review `peak_at_limit` for clipping.
 - Apply these checks in every language. For ASR use the spoken language, the line's `check_text` if provided, or its spoken form and caption spans. Only Polish uses `pronunciation_pl.py`. A pure word split or join is logged for context. Check ambiguous splits by ear, and review inflection when numbers come back as digits.
 
 Check words, duration, finite samples, and clipping. Listen when audio inspection is available to judge expression and speaker identity; otherwise report the technical/content checks and leave listening judgment to the user.

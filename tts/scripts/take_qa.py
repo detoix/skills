@@ -24,8 +24,6 @@ def edges(x, rate):
     flags = []
     if lead < 10:
         flags.append("short_start")
-    if tail < 30:
-        flags.append("short_end")
     if np.max(np.abs(x)) >= 32767 / 32768:
         flags.append("peak_at_limit")
     return {"start_margin_ms": round(lead, 2), "end_margin_ms": round(tail, 2), "flags": flags}
