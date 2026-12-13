@@ -52,7 +52,7 @@ Test each sample for speaker identity, diction, pace, and emotional contrast, re
 
 ## Settings
 
-Use CFG `2.0`, `20` inference steps at stage 1 and `30` at stage 2, denoiser disabled; adjust for observed issues. Every take is a random draw: `--seed S` makes it repeatable (batch line N uses `S + N − 1`; without `--seed` the script picks one and prints it with each saved file). Reproduce a take using the same backend and precision as well as its seed. For repeatable direct API calls, use the installed API's supported seed mechanism, such as a `seed` argument or `torch.manual_seed(seed)` before generation. Prepare digits, dates, abbreviations, and mixed-language tokens using `--normalize` or explicit spoken wording as appropriate; spell foreign names and words that also exist in English the way they should sound, apply the [known misreadings](references/misreadings.md) before the first run, and keep the written form for captions.
+Use CFG `2.0`, `20` inference steps at stage 1 and `30` at stage 2, denoiser disabled; adjust for observed issues. For direct `voxcpm_tts.py` calls, batch line N uses `S + N − 1`. Omit `--seed` for a fresh draw. Reproduce a take using the same backend and precision as well as its seed. For repeatable direct API calls, use the installed API's supported seed mechanism, such as a `seed` argument or `torch.manual_seed(seed)` before generation. Prepare digits, dates, abbreviations, and mixed-language tokens using `--normalize` or explicit spoken wording as appropriate; spell foreign names and words that also exist in English the way they should sound, apply the [known misreadings](references/misreadings.md) for the spoken language before the first run, and keep the written form for captions.
 
 ## Generate with the Python backend
 
@@ -92,9 +92,17 @@ An ignored `.runtime/narrate.json` selects the native CLI when present. Explicit
 "$TTS_PYTHON" "$TTS_SKILL/scripts/narrate.py" --library voices --add-mood NAME --sample clip.wav --text "exact transcript" --direction "..."
 ```
 
-`--plan` lists each mood's lines, checks that the reference exists and validates sample files against their recorded hashes, and generates nothing. It exits with 2 for a missing reference, an uncovered mood or an unusable sample; repair a changed sample instead of treating a hash mismatch as approval to regenerate it. Make a mood only when the plan reports it missing: run stage 1, let the listener choose by ear, and `--add-mood` keeps the clip for all later work. For retakes, `--ids` picks the lines, `--mood` forces another sample and another `--seed` gives a new draw. `--device`, `--openvino-device`, `--openvino-cache-dir`, `--rows` and `--no-compile` have the same meaning as in the generator above. Output numbering always follows the original list, including retakes; unknown IDs are rejected. Provenance records the seed actually used, rather than deriving it later from line order.
+`--plan` lists each mood's lines, checks that the reference exists and validates sample files against their recorded hashes, and generates nothing. It exits with 2 for a missing reference, an uncovered mood or an unusable sample; repair a changed sample instead of treating a hash mismatch as approval to regenerate it. Make a mood only when the plan reports it missing: run stage 1, let the listener choose by ear, and `--add-mood` keeps the clip for all later work. For retakes, `--ids` picks the lines and `--mood` forces another sample. Use a fresh output directory and omit `--seed` for new takes. Reserve explicit seeds for deliberate comparisons and replays. `--device`, `--openvino-device`, `--openvino-cache-dir`, `--rows` and `--no-compile` have the same meaning as in the generator above. Output numbering always follows the original list, including retakes; unknown IDs are rejected. Provenance records the seed actually used, rather than deriving it later from line order.
+
+For each run, `narrate.py` draws a seed range that avoids recorded seeds in the output, specified manifest, and project provenance. Keep the script and batch directories together under the same audio directory so it can also check sibling batches. Save every batch manifest. For native paired replays retain the partner and lane.
 
 ## Verify and assemble
+
+Both narration backends record raw waveform measurements and warnings under `takes[id].qa` in the provenance file. Review these before picking a take.
+
+- Exclude `invalid_audio`, `identical` and `near_duplicate` from independent attempts. For `same_start` compare the endings separately and use another seed when the opening needs a fix.
+- `short_start` and `short_end` flag activity within 10 ms of the start or 30 ms of the end. Check the first and last words against the raw audio before fades. A short margin alone cannot prove truncation. Prefer a complete alternative with the same words. Review `peak_at_limit` for clipping.
+- Apply these checks in every language. For ASR use the spoken language, the line's `check_text` if provided, or its spoken form and caption spans. Only Polish uses `pronunciation_pl.py`. A pure word split or join is logged for context. Check ambiguous splits by ear, and review inflection when numbers come back as digits.
 
 Check words, duration, finite samples, and clipping. Listen when audio inspection is available to judge expression and speaker identity; otherwise report the technical/content checks and leave listening judgment to the user.
 

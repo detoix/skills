@@ -10,7 +10,8 @@ from pathlib import Path
 from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
-from tts_pronunciation_qa import compare_text, resolve_audio_path
+from pronunciation import compare_text
+from tts_pronunciation_qa import resolve_audio_path
 import tts_pronunciation_qa as qa
 
 
@@ -61,9 +62,11 @@ class WordComparisonTests(unittest.TestCase):
             root = Path(tmp)
             script, report = root / "lines.json", root / "report.json"
             script.write_text(json.dumps([{"id": "proc", "say": "Rzucali z proc."}]))
-            (root / "output_001.wav").write_bytes(b"audio")
+            import numpy as np
+            import soundfile as sf
+            sf.write(root / "output_001.wav", np.pad(np.ones(1600) * .1, 1200), 16000)
             args = argparse.Namespace(project_dir=tmp, script=str(script), tts_dir=tmp,
-                                      output=str(report), language="pl", model="small", device="cpu", compute_type="int8")
+                                      output=str(report), against=None, language="pl", model="small", device="cpu", compute_type="int8")
             with patch.object(qa, "parse_args", return_value=args), patch.object(qa, "import_asr_backend", return_value=("whisperx", object())), patch.object(qa, "make_whisperx_transcriber", return_value=lambda p: "Rzucali z prog."), contextlib.redirect_stderr(io.StringIO()):
                 self.assertEqual(qa.main(), 1)
             result = json.loads(report.read_text())

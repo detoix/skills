@@ -16,6 +16,7 @@ import film_config
 # wrong spelled for the ear, e.g. (Polish) "W 1952 roku": "W {1952|tysiąc dziewięćset pięćdziesiątym drugim} roku",
 # "gliniana wanna.": "gliniana {wanna.|wana.}" ("wanna" is English to the model)
 SPOKEN = film_config.load().get("spoken", {})
+SPOKEN_BY_LINE = film_config.load().get("spoken_by_line", {})
 MARK = re.compile(r"\{([^|}]+)\|([^}]+)\}")
 
 
@@ -30,10 +31,14 @@ def parse():
         if not m or not scene:
             continue
         n += 1
+        line_id = f"s{scene}_{n:02d}"
         direction, text = m.group(1).strip(), m.group(2).strip()
         marked = text
         for k, v in SPOKEN.items():
             marked = marked.replace(k, v)
+        marked = SPOKEN_BY_LINE.get(line_id, marked)
+        if MARK.sub(lambda q: q.group(1), marked) != text:
+            raise SystemExit(f"{line_id}: spoken form does not preserve the written script")
         if re.search(r"\d", MARK.sub("", marked)):
             raise SystemExit(f"unhandled number in: {text}")
         say = MARK.sub(lambda q: q.group(2), marked)
@@ -46,7 +51,7 @@ def parse():
             else:
                 spans += [[w, 1] for w in part.split()]
         assert sum(k for _, k in spans) == len(say.split()), text
-        lines.append({"id": f"s{scene}_{n:02d}", "scene": scene, "direction": direction, "text": text, "say": say, "spans": spans})
+        lines.append({"id": line_id, "scene": scene, "direction": direction, "text": text, "say": say, "spans": spans})
     return lines
 
 

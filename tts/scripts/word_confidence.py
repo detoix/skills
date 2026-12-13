@@ -19,7 +19,7 @@ import json
 from pathlib import Path
 
 import numpy as np
-from tts_pronunciation_qa import compare_text
+from pronunciation import base_language, compare_text
 
 LOW, BAD = 0.5, 0.2
 
@@ -66,6 +66,7 @@ def main() -> int:
     ap.add_argument("--model", default="small", help="faster-whisper model; use one size for every comparison")
     ap.add_argument("--json", help="Write the scores here")
     args = ap.parse_args()
+    args.language = base_language(args.language)
 
     import soundfile as sf
     from faster_whisper import WhisperModel

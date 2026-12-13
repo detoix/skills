@@ -3,7 +3,7 @@
 An agent skill (Claude Code, or any agent that reads `SKILL.md`) for local text-to-speech with
 [VoxCPM2](https://github.com/OpenBMB/VoxCPM) by OpenBMB: voice cloning from a short reference clip and
 narration directed phrase by phrase. It grew out of months of Polish narration work (documentaries and
-reels); the model speaks 30 languages and nothing in the skill is Polish-only.
+reels). The model speaks 30 languages. Waveform checks are language-independent and Polish spelling rules are isolated in `scripts/pronunciation_pl.py`.
 
 ## What it adds to VoxCPM2
 
@@ -41,7 +41,7 @@ TTS_SKILL=~/.claude/skills/tts
 "$TTS_SKILL/.venv/bin/python" "$TTS_SKILL/scripts/narrate.py" \
   --lines lines.json --library voices --plan
 "$TTS_SKILL/.venv/bin/python" "$TTS_SKILL/scripts/narrate.py" \
-  --lines lines.json --library voices --out takes --provenance provenance.json --seed 1000
+  --lines lines.json --library voices --out takes --provenance provenance.json
 ```
 
 `lines.json` is a list of `{"id", "say", "direction", "mood"}` objects (`mood` is optional).
@@ -66,14 +66,26 @@ compilation time. FP16 execution can change a take, so keep the backend and prec
 review a representative sample. Performance depends on the device and batch size; no universal speedup
 is assumed. Do not publish model caches, reference voices, generated recordings or local benchmark logs.
 
+## Checking retakes
+
+Omit `--seed` for a fresh narration. Keep lines and batch directories together with their provenance files.
+Each take records its actual seed and a `qa` object. The checks run locally on the original WAV. They never trim or modify it.
+The 10 ms RMS envelope estimates activity above −36 dB relative to its maximum. The report flags short margins
+before the first word and after the last word. Always listen before concluding a syllable is missing.
+
+An identical SHA-256 indicates a byte copy. For the same spoken text at the same sample rate, a waveform
+correlation of at least 0.995 over the first two seconds triggers a full comparison. With full correlation
+at least 0.995 and duration difference up to 20 ms, the result is `near_duplicate`. Otherwise it is
+`same_start`. These checks target aligned raw retakes. Offsets and postprocessing can hide repeats.
+
 ## Optional transcript tools
 
 If the calling workflow uses the standalone Whisper checks, run `scripts/setup_runtime.sh --asr`
 and make FFmpeg available on `PATH`. Run the tools with the TTS skill's own interpreter.
 
 - `scripts/tts_pronunciation_qa.py --script lines.json --tts-dir takes --language pl` reports word
-  differences. Use `check_text` for pronunciation spellings. The tool also accepts a project
-  `script.json` with `metadata.language` and `tts_chunks`, and writes a JSON report. Exit 1 flags words for
+  differences and waveform warnings. Add `--against old_takes` to check a prior batch. Use `check_text` for pronunciation spellings and set `--language` to the actual spoken language. The tool also accepts a project
+  `script.json` with `metadata.language` and `tts_chunks`, and writes a JSON report. Exit 1 flags takes for
   listening. Exit 2 indicates the check could not complete.
 - `scripts/compare_takes.py --lines lines.json --old takes --new retakes --language pl` uses Faster
   Whisper to compare free transcription, word confidence and tempo, and writes `comparison.wav`.

@@ -142,7 +142,7 @@ sys.exit(1)
                                       "backend_marker": "custom component backend=Vulkan0"}))
         out = self.root / "takes"
         with self.assertRaisesRegex(RuntimeError, "test second request failure"):
-            self.call(["--engine", "native", "--out", str(out)])
+            self.call(["--engine", "native", "--out", str(out), "--seed", "5000"])
 
         take = json.loads((out / "provenance.json").read_text())["takes"]["first"]
         self.assertEqual(take["sha256"], narrate.sha(out / "output_001.wav"))
@@ -231,6 +231,7 @@ for number, row in enumerate(requests, 1):
         take = json.loads((retakes / "provenance.json").read_text())["takes"]["third"]
         self.assertEqual(take["generation"]["batch_rows"], 1)
         self.assertNotIn("batch_partner", take["generation"])
+        self.assertIn("identical", take["qa"]["flags"])
 
     @unittest.skipUnless(HAS_AUDIO_RUNTIME, "Needs NumPy and SoundFile")
     def test_native_batch_rows_require_supported_configuration(self):
@@ -269,7 +270,7 @@ for number, row in enumerate(requests, 1):
         fast.prepare = Mock()
         fast.CompiledOrEager = Mock()
         class Audio:
-            def numpy(self): return np.zeros(4800)
+            def numpy(self): return np.pad(np.full(960, .1), 1920)
             def __len__(self): return 4800
         def generated(*args, **kwargs):
             estimator.active_backend = "cpu"
@@ -290,6 +291,7 @@ for number, row in enumerate(requests, 1):
                                         "--provenance", str(self.root / "manifests/provenance.json")]), 0)
         take = json.loads((self.root / "manifests/provenance.json").read_text())["takes"]["second"]
         self.assertEqual(take["sha256"], narrate.sha(self.root / "takes/output_002.wav"))
+        self.assertEqual(take["qa"]["flags"], [])
         self.assertEqual(take["generation"]["device"], "cpu")
         self.assertTrue(take["generation"]["mixed_backend_possible"])
         self.assertIsNone(take["generation"]["precision"])

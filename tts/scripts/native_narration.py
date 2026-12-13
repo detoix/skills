@@ -159,6 +159,10 @@ def generate(args, root, bank, groups, index):
                                    **prompt_info, 'seed': seed,
                                    'inference_timesteps': steps, 'cfg_value': guidance, 'max_steps': cap,
                                    'backend_marker': required, 'seconds': duration}}
+                take = records["takes"][line["id"]]
+                take["qa"] = args.history.inspect(line["say"], dest.resolve(), take["sha256"])
+                if take["qa"]["flags"]:
+                    print(f"REVIEW {line['id']}: {take['qa']}", flush=True)
                 with tempfile.NamedTemporaryFile(mode='w', encoding='utf-8', dir=provenance.parent,
                                                  delete=False) as f:
                     temp = Path(f.name)

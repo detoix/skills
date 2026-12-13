@@ -5,11 +5,23 @@ set -euo pipefail
 [ $# -ge 5 ] || { sed -n '2,3p' "$0"; exit 1; }
 dir="$1"; title="$2"; slug="$3"; lang="$4"; palette="$5"; scene1="${6:-Opening}"
 skill="$(cd "$(dirname "$0")/.." && pwd)"
+tts="${TTS_SKILL:-$skill/../tts}"
+modules=(take_qa pronunciation pronunciation_pl)
+for module in "${modules[@]}"; do
+  if [ ! -f "$tts/scripts/$module.py" ]; then
+    echo "Missing TTS module $module.py. Set TTS_SKILL to the tts skill directory." >&2
+    exit 1
+  fi
+done
 if [ -e "$dir" ] && [ -n "$(ls -A "$dir" 2>/dev/null)" ]; then
   echo "$dir exists and is not empty" >&2; exit 1
 fi
 mkdir -p "$dir"
 cp -r "$skill/template/." "$dir/"
+# Snapshot the shared checks so archived film projects remain self-contained.
+for module in "${modules[@]}"; do
+  cp "$tts/scripts/$module.py" "$dir/tools/"
+done
 mkdir -p "$dir/audio"
 python3 - "$dir" "$title" "$slug" "$lang" "$palette" "$scene1" <<'EOF'
 import html

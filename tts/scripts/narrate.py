@@ -9,6 +9,7 @@ import hashlib
 import json
 import os
 import re
+import secrets
 import shutil
 import sys
 import time
@@ -76,6 +77,47 @@ def add_mood(a, root):
                         "source": str(Path(a.sample).resolve()), "source_sha256": sha(a.sample)}
     (root / "bank/bank.json").write_text(json.dumps(bank, ensure_ascii=False, indent=1), encoding="utf-8")
     print(f"{a.add_mood}: {len(x) / sr:.1f} s, {rate:.2f} syllables/s")
+
+
+def prepare_run(args, size):
+    """Reuse the project's existing manifests as the index of earlier attempts."""
+    from take_qa import TakeHistory
+
+    out = Path(args.out).resolve()
+    project = out.parent
+    manifests = {out / "provenance.json", project / "provenance.json"}
+    if args.provenance:
+        manifests.add(Path(args.provenance).resolve())
+    # Sibling batches share a script directory. Avoid scanning unrelated output roots.
+    if project == Path(args.lines).resolve().parent or project.name == "audio":
+        manifests.update(project.glob("*/provenance.json"))
+    history = TakeHistory()
+    used = set()
+    for path in sorted(manifests):
+        if not path.is_file():
+            continue
+        data = json.loads(path.read_text(encoding="utf-8"))
+        for take in data.get("takes", {}).values():
+            seed = (take.get("generation") or {}).get("seed")
+            if isinstance(seed, int):
+                used.add(seed & 0xffffffff)
+            if take.get("text") and take.get("sha256") and take.get("file"):
+                recorded = Path(take["file"])
+                if path.parent == project:
+                    # A project-wide manifest points into e.g. audio/takes/output_001.wav.
+                    folder = project / recorded.parent.name if recorded.parent.name else project
+                else:
+                    folder = path.parent
+                history.add(take["text"], folder / recorded.name, take["sha256"])
+    if args.seed is None:
+        # Reserve a whole range even for --ids. Native uses list position, Python groups by mood.
+        limit = 2**31 - size
+        start = secrets.randbelow(limit)
+        while any(start <= seed < start + size for seed in used):
+            start = (start + size) % limit
+        args.seed = start
+    print(f"Narration base seed {args.seed}", flush=True)
+    return history
 
 
 def generate(a, root, bank, groups, index):
@@ -154,6 +196,10 @@ def generate(a, root, bank, groups, index):
                                    "mixed_backend_possible": mixed, "fallback_reason": getattr(estimator, "fallback_reason", None),
                                    "rows": min(a.rows, len(lines)) if backend != "cuda" else 1, "seed": seed + j, "attempts": info.get("attempts")},
                 }
+                take = prov["takes"][line["id"]]
+                take["qa"] = a.history.inspect(line["say"], path.resolve(), take["sha256"])
+                if take["qa"]["flags"]:
+                    print(f"REVIEW {line['id']}: {take['qa']}", file=sys.stderr)
                 prov_path.write_text(json.dumps(prov, ensure_ascii=False, indent=1), encoding="utf-8")
 
 
@@ -166,7 +212,7 @@ def main(argv=None):
     ap.add_argument("--provenance")
     ap.add_argument("--ids", default="")
     ap.add_argument("--mood", default="", help="use this mood for every chosen line")
-    ap.add_argument("--seed", type=int, default=5000)
+    ap.add_argument("--seed", type=int, help="Explicit replay seed (default: fresh range per run)")
     ap.add_argument("--device", help="Python device (auto, cpu, openvino, cuda[:N])")
     ap.add_argument("--openvino-device")
     ap.add_argument("--openvino-cache-dir")
@@ -235,9 +281,10 @@ def main(argv=None):
         ap.error("--out is required")
     index = {l["id"]: i + 1 for i, l in enumerate(lines)}
     engine = a.engine or ("native" if not python_options and a.native_config.is_file() else "python")
+    if engine == "native" and python_options:
+        ap.error("--device, --openvino-device, --openvino-cache-dir, --rows and --no-compile configure the Python backend")
+    a.history = prepare_run(a, len(lines))
     if engine == "native":
-        if python_options:
-            ap.error("--device, --openvino-device, --openvino-cache-dir, --rows and --no-compile configure the Python backend")
         from native_narration import generate as generate_native
         generate_native(a, root, bank, groups, index)
     else:
