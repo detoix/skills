@@ -50,6 +50,26 @@ mood-selection rules in `bank/rules.json`. `--plan` exits with 2 when the refere
 sample is missing or unusable. Follow `SKILL.md` to create and approve a missing mood; narration does
 not generate mood samples itself. Every option is in `SKILL.md` and `--help`.
 
+### Preparing mood samples
+
+```bash
+"$TTS_SKILL/.venv/bin/python" "$TTS_SKILL/scripts/narrate.py" \
+  --library voices --preview-mood --sample calm.wav
+# After listening approval, use the same original recording.
+"$TTS_SKILL/.venv/bin/python" "$TTS_SKILL/scripts/narrate.py" \
+  --library voices --add-mood calm --sample calm.wav --text "Exact spoken text"
+```
+
+By default, both commands soften harshness near 7.8 kHz with a narrow cut of up to 4.5 dB.
+Use a 48 kHz WAV for the original. The filtered PCM24 WAV keeps its rate and length.
+At 17.5 kHz and below the filter band cannot fit, so the commands report that the sample
+is unchanged. Use `--no-soften-harshness` to keep the original at any rate.
+
+A preview lives under `previews/`. Registration saves the raw source under `bank/originals/`,
+records source and installed hashes, and uses the installed file for future narration.
+The default filter rejects byte copies of known previews and corrected moods in the same library.
+The base reference, previously registered moods and generated narration are left untouched.
+
 ## Python synthesis backend
 
 Run `scripts/setup_runtime.sh --python` to install Python VoxCPM2. The Python backend runs on Linux

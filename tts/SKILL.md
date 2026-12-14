@@ -48,7 +48,7 @@ Put English instructions in parentheses immediately before the spoken text; `--c
 
 The instruction is plain text joined to the spoken text, so its language carries into the first word: after an English (or Chinese) instruction, the first word of other languages can come out with English rules, as Polish "Co" read "Ko" or "Pylos" read "Pailos". Instructions written in the spoken language avoid that but steer the style only weakly, so keep them in English, listen to the start of every sample and take another seed when it is wrong.
 
-Test each sample for speaker identity, diction, pace, and emotional contrast, refine the direction or seed for weak ones and retain the good ones. Preserve approved copy; when wording is editable, conversational phrasing can help.
+Keep each original mood candidate. Prepare the listening copy with `narrate.py --preview-mood` below, compare it with the original and let the listener choose before registration. Check identity, diction, pace, emotional contrast and clarity of consonants. Refine the direction or seed for weak candidates. Preserve approved copy; when wording is editable, conversational phrasing can help.
 
 ## Settings
 
@@ -89,8 +89,13 @@ An ignored `.runtime/narrate.json` selects the native CLI when present. Explicit
 ```bash
 "$TTS_PYTHON" "$TTS_SKILL/scripts/narrate.py" --lines lines.json --library voices --plan
 "$TTS_PYTHON" "$TTS_SKILL/scripts/narrate.py" --lines lines.json --library voices --out takes --provenance provenance.json
+"$TTS_PYTHON" "$TTS_SKILL/scripts/narrate.py" --library voices --preview-mood --sample clip.wav
 "$TTS_PYTHON" "$TTS_SKILL/scripts/narrate.py" --library voices --add-mood NAME --sample clip.wav --text "exact transcript" --direction "..."
 ```
+
+Use the original mood WAV as `--sample` for both commands. The default `--soften-harshness` applies a narrow dip around 7.8 kHz (up to 4.5 dB). Preview prints the listening path. Registration prepares the same audio from the original, saves the original under `bank/originals/` and records both hashes. If the listener prefers the original, register with `--no-soften-harshness`. Keep the raw candidate outside the target bank path.
+
+The filter is confined to mood preparation. Keep the base reference `voice.wav`, existing moods, Voice Design outputs and final takes unchanged. Both engines use the stored mood directly. The native engine's 16 kHz conversion is a separate step.
 
 `--plan` lists each mood's lines, checks that the reference exists and validates sample files against their recorded hashes, and generates nothing. It exits with 2 for a missing reference, an uncovered mood or an unusable sample; repair a changed sample instead of treating a hash mismatch as approval to regenerate it. Make a mood only when the plan reports it missing: run stage 1, let the listener choose by ear, and `--add-mood` keeps the clip for all later work. For retakes, `--ids` picks the lines and `--mood` forces another sample. Use a fresh output directory and omit `--seed` for new takes. Reserve explicit seeds for deliberate comparisons and replays. `--device`, `--openvino-device`, `--openvino-cache-dir`, `--rows` and `--no-compile` have the same meaning as in the generator above. Output numbering always follows the original list, including retakes; unknown IDs are rejected. Provenance records the seed actually used, rather than deriving it later from line order.
 

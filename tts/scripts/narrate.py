@@ -6,12 +6,13 @@ its original position, including with --ids. See SKILL.md for the public interfa
 """
 import argparse
 import hashlib
+import io
 import json
 import os
 import re
 import secrets
-import shutil
 import sys
+import tempfile
 import time
 from pathlib import Path
 
@@ -51,6 +52,7 @@ def sample_problem(root, data):
 def add_mood(a, root):
     import numpy as np
     import soundfile as sf
+    from mood_sample import prepare, store_once
 
     if not re.fullmatch(r"[\w-]+", a.add_mood):
         raise ValueError("Mood names use letters, numbers, underscores or hyphens.")
@@ -59,23 +61,43 @@ def add_mood(a, root):
     bank = read_bank(root)
     if a.add_mood in bank:
         raise ValueError(f"Mood {a.add_mood!r} already exists; choose a new name to preserve the approved sample.")
-    x, sr = sf.read(a.sample, dtype="float32")
+
+    raw, prepared, correction = prepare(a.sample, root, bank, getattr(a, "soften_harshness", None) is not False)
+    x, sr = sf.read(io.BytesIO(prepared), dtype="float32")
     x = x.mean(1) if x.ndim > 1 else x
-    if not len(x) or not np.isfinite(x).all() or np.max(np.abs(x)) == 0:
-        raise ValueError("Mood sample must contain finite, audible audio.")
+    if not np.any(x):
+        raise ValueError("Mood sample must contain audible mono audio.")
     env = np.sqrt(np.convolve(x * x, np.ones(min(480, len(x))) / min(480, len(x)), mode="same"))
     hot = np.flatnonzero(env > env.max() * 0.03)
     duration = (hot[-1] - hot[0] + 1) / sr
     rate = sum(c in VOWELS for c in a.text.lower()) / duration
-    dest = root / "bank" / f"{a.add_mood}.wav"
-    dest.parent.mkdir(parents=True, exist_ok=True)
-    if Path(a.sample).resolve() != dest.resolve():
-        shutil.copyfile(a.sample, dest)
-    (root / "bank" / f"{a.add_mood}.txt").write_text(a.text, encoding="utf-8")
-    bank[a.add_mood] = {"file": f"bank/{a.add_mood}.wav", "text": a.text, "sha256": sha(dest), "direction": a.direction,
-                        "seconds": round(len(x) / sr, 2), "syl_per_s": round(float(rate), 2),
-                        "source": str(Path(a.sample).resolve()), "source_sha256": sha(a.sample)}
-    (root / "bank/bank.json").write_text(json.dumps(bank, ensure_ascii=False, indent=1), encoding="utf-8")
+    folder = root / "bank"
+    dest = folder / f"{a.add_mood}.wav"
+    transcript = dest.with_suffix(".txt")
+    if dest.exists() or transcript.exists():
+        raise ValueError("Mood files already exist. Choose an unused name.")
+    original = store_once(folder / "originals", raw, Path(a.sample).suffix.lower())
+    entry = {"file": dest.relative_to(root).as_posix(), "text": a.text, "direction": a.direction,
+             "sha256": hashlib.sha256(prepared).hexdigest(), "seconds": round(len(x) / sr, 2),
+             "syl_per_s": round(float(rate), 2), "source": original.relative_to(root).as_posix(),
+             "source_sha256": hashlib.sha256(raw).hexdigest()}
+    if correction:
+        entry["correction"] = correction
+    bank[a.add_mood] = entry
+    with tempfile.TemporaryDirectory(dir=folder) as temp:
+        stage = Path(temp)
+        (stage / dest.name).write_bytes(prepared)
+        (stage / transcript.name).write_text(a.text, encoding="utf-8")
+        manifest = stage / "bank.json"
+        manifest.write_text(json.dumps(bank, ensure_ascii=False, indent=1), encoding="utf-8")
+        (stage / dest.name).replace(dest)
+        try:
+            (stage / transcript.name).replace(transcript)
+            manifest.replace(folder / "bank.json")
+        except OSError:
+            dest.unlink()
+            transcript.unlink(missing_ok=True)
+            raise
     print(f"{a.add_mood}: {len(x) / sr:.1f} s, {rate:.2f} syllables/s")
 
 
@@ -220,7 +242,11 @@ def main(argv=None):
     ap.add_argument("--no-compile", action="store_true")
     ap.add_argument("--engine", choices=("python", "native"), default=None)
     ap.add_argument("--native-config", type=Path, default=Path(__file__).resolve().parent.parent / ".runtime/narrate.json")
-    ap.add_argument("--add-mood")
+    action = ap.add_mutually_exclusive_group()
+    action.add_argument("--add-mood")
+    action.add_argument("--preview-mood", action="store_true", help="prepare a listening copy outside the bank")
+    ap.add_argument("--soften-harshness", action=argparse.BooleanOptionalAction, default=None,
+                    help="soften a mood around 7.8 kHz during preview or registration (default: on)")
     ap.add_argument("--sample")
     ap.add_argument("--text")
     ap.add_argument("--direction", default="")
@@ -235,10 +261,19 @@ def main(argv=None):
     if a.rows is None:
         a.rows = ROWS
     root = Path(a.library)
-    if a.add_mood:
+    if a.add_mood or a.preview_mood:
         if a.plan:
-            ap.error("--plan is read-only and cannot be combined with --add-mood")
+            ap.error("--plan is read-only and cannot prepare or register a mood")
+        if a.preview_mood:
+            if not a.sample:
+                ap.error("--preview-mood requires --sample")
+            from mood_sample import prepare, store_once
+            _, clip, correction = prepare(a.sample, root, read_bank(root), a.soften_harshness is not False)
+            print(store_once(root / "previews", clip, ".wav") if correction else Path(a.sample))
+            return 0
         return add_mood(a, root)
+    if a.soften_harshness is not None:
+        ap.error("--soften-harshness and --no-soften-harshness apply only to mood samples")
     if not a.lines:
         ap.error("--lines is required for planning or narration")
     if a.rows < 1:
