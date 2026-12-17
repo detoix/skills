@@ -2,8 +2,8 @@
 
 ## Narration (`tts` skill)
 
-1. Point `film.json` → `voice_library` at the channel's voice library; `voice_moods` names a mood for lines whose direction does not settle it.
-2. After `python3 tools/script.py`, ask the `tts` skill to plan `audio/narration.json` against the library. That only reads the library. For a mood it reports missing, it makes candidates, the user chooses by ear and the choice joins the library for later films. A channel with no library starts one the same way, with a reference the user picked by ear.
+1. Set `film.json` → `voice_library` to the directory containing the approved `voice.wav`. Use that reference directly for every line. Optional `voice_moods` entries map line IDs to prosody groups for measurement only.
+2. Write each parenthetical delivery instruction in the language of the narration. For Polish narration use Polish directions. Apply the TTS pronunciation dictionary to the spoken text, keep local exceptions in the project and run `python3 tools/script.py`. Check the exact directions and words in the plan before generation.
 3. Run the automatic driver with the paper-theatre audio interpreter described below. Set `TTS_SKILL` if the TTS skill lives outside `~/.codex/skills/tts`. Its interpreter defaults to `$TTS_SKILL/.venv/bin/python`; override with `TTS_PYTHON` if needed. From the film root, use the same scene selection for planning and generation.
 
 ```bash
@@ -13,7 +13,7 @@
 
 For a pilot add `--scenes 1` to both driver calls. Only generate approved scenes. For a complete approved script the default processes all scenes and keeps previously installed takes with matching hashes, words and directions. A stale selection needs inspection before a deliberate repair. Set `--variants 3` for several initial takes when desired.
 
-4. One attempt per new line goes into a numbered `audio/auto_NNN/` folder with its lines, provenance and checks. Lines without a take passing word, signal and calibrated prosody checks get one extra batch of three independent full-line attempts each. Use `--retries 0` to skip this round or `--retries 2` for two rounds. The same checks run on the first take and all alternatives. A calibrated profile in `profiles/<language>.json` can flag unusual delivery or an unexpected pause. Keep the original eligible alongside retakes. Without sufficient reference data use word and signal checks. Review the reasons in each candidate’s `prosody` record.
+4. One attempt per new line goes into a numbered `audio/auto_NNN/` folder with its lines, provenance and checks. Lines without a take passing word, signal and calibrated prosody checks get one extra batch of three independent full-line attempts each. Use `--retries 0` to skip this round. The same checks run on the first take and all alternatives. A calibrated profile in `profiles/direct/<language>.json` can flag unusual delivery or an unexpected pause. Keep the original eligible alongside retakes. Without sufficient reference data use word and signal checks. Review the reasons in each candidate’s `prosody` record.
 
 5. Listen to `audio/review.wav`, assembled with the same voice edits as the film. Share this one file with `audio/review.json` timestamps for any residual issues. Check the first and last words, numbers, unusual spellings and acting in context. A review fallback remains provisional until heard. If no usable audio exists or a repair has failed, the command exits with an error. Rebuild the film audio without `--reuse` after changes.
 

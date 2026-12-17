@@ -72,7 +72,7 @@ def check(takes_dir="audio/takes", verbose=True, report_path=None, against=None)
         qa = history.inspect(l["say"], p, r["sha256"])
         c = compare(l, r["words"])
         gen = by_hash.get(r["sha256"], {})
-        c.update(mood=gen.get("prompt_mood"), prompt_sha256=gen.get("prompt_sha256"))
+        c.update(mood=gen.get("mood"), reference_sha256=gen.get("reference_sha256"))
         c.update(measurements(p, l["say"], r["words"]))
         c["prosody"] = assess(c, profile)
         for k in tot:

@@ -7,20 +7,18 @@ reels). The model speaks 30 languages. Waveform checks are language-independent 
 
 ## What it adds to VoxCPM2
 
-- **Two-stage cloning.** Direct an 8–15-second mood sample, choose it by ear, then read the final
-  script from that sample and its exact transcript. Final takes use the sample's expression and pace.
-- **A reusable voice library.** `scripts/narrate.py --plan` checks the script against approved samples
-  without loading the model or generating audio. Make a sample only for a missing mood; keep it for
-  future scripts. Whole-script narration loads the model once and groups lines by mood.
-- **Settings that hold up:** CFG 2.0, 20 steps for mood samples, 30 for final takes, no denoiser;
-  provenance records each take's actual seed, reference, sample, backend and precision.
+- **Direct voice cloning.** Each line uses one approved reference and a short instruction
+  in the language of the narration. The same setup applies to retakes.
+- **Script planning.** `scripts/narrate.py --plan` shows the exact input for each line
+  and checks that the reference exists without loading the model.
+- **Generation settings.** 30 steps, CFG 2.2 and no denoiser. Each take records
+  the actual seed, reference, direction and backend.
 - **A faster CPU path:** float32, a compiled diffusion head and several lines decoded together
   (`scripts/voxcpm_fast.py`); same takes as the upstream sampler.
 - **Intel GPU acceleration:** an optional OpenVINO diffusion head with CPU orchestration.
   Automatic selection prefers a compatible Intel GPU over CPU for both single lines and batches.
   GPU runtime failures fall back to CPU.
-- **Native Vulkan inference.** The GGUF runtime supports voice design and continuation cloning,
-  with optional two-line diffusion batching for whole-script narration.
+- **Native Vulkan inference.** The GGUF runtime supports voice design and reference-only cloning.
 
 ## Install
 
@@ -44,31 +42,10 @@ TTS_SKILL=~/.claude/skills/tts
   --lines lines.json --library voices --out takes --provenance provenance.json
 ```
 
-`lines.json` is a list of `{"id", "say", "direction", "mood"}` objects (`mood` is optional).
-The library holds `voice.wav`, approved mood samples and transcripts in `bank/bank.json`, and optional
-mood-selection rules in `bank/rules.json`. `--plan` exits with 2 when the reference or any required
-sample is missing or unusable. Follow `SKILL.md` to create and approve a missing mood; narration does
-not generate mood samples itself. Every option is in `SKILL.md` and `--help`.
-
-### Preparing mood samples
-
-```bash
-"$TTS_SKILL/.venv/bin/python" "$TTS_SKILL/scripts/narrate.py" \
-  --library voices --preview-mood --sample calm.wav
-# After listening approval, use the same original recording.
-"$TTS_SKILL/.venv/bin/python" "$TTS_SKILL/scripts/narrate.py" \
-  --library voices --add-mood calm --sample calm.wav --text "Exact spoken text"
-```
-
-By default, both commands soften harshness near 7.8 kHz with a narrow cut of up to 4.5 dB.
-Use a 48 kHz WAV for the original. The filtered PCM24 WAV keeps its rate and length.
-At 17.5 kHz and below the filter band cannot fit, so the commands report that the sample
-is unchanged. Use `--no-soften-harshness` to keep the original at any rate.
-
-A preview lives under `previews/`. Registration saves the raw source under `bank/originals/`,
-records source and installed hashes, and uses the installed file for future narration.
-The default filter rejects byte copies of known previews and corrected moods in the same library.
-The base reference, previously registered moods and generated narration are left untouched.
+Place the approved reference at `voices/voice.wav`. Write `lines.json` as a list of objects such as
+`[{"id":"intro","direction":"spokojnie, z ciekawością","say":"Co tam widzisz?"}]`.
+Use the spoken language for the direction. Each line goes to VoxCPM2 as `(direction)say`.
+The optional `mood` label groups measurements for prosody calibration. See [SKILL.md](SKILL.md) for details.
 
 ## Python synthesis backend
 
@@ -90,7 +67,7 @@ is assumed. Do not publish model caches, reference voices, generated recordings 
 
 Use the generated film's `tools/auto_voice.py --plan` and then `tools/auto_voice.py` with the film audio interpreter. This driver calls this skill for synthesis, checks the literal recognition and raw signal, batches retries and builds one listening WAV. The default is one initial take plus three alternatives only for failed lines. Existing verified selections are retained. The standalone `narrate.py` command still produces raw batches.
 
-The [optional per-language voice profile](references/prosody.md) scores each attempt for the same mood and prompt. Calibrated profiles can request alternatives. The original remains eligible. Without matching statistics the first clean candidate wins. Archive the checks, original takes and selection provenance with the project.
+The [optional per-language voice profile](references/prosody.md) scores each attempt for the same reference and delivery group. Calibrated profiles can request alternatives. The original remains eligible. Without matching statistics the first clean candidate wins. Archive the checks, original takes and selection provenance with the project.
 
 ## Checking retakes
 

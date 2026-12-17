@@ -20,6 +20,8 @@ from collections import defaultdict
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+from voxcpm_tts import DEFAULT_CFG_VALUE, DEFAULT_INFERENCE_TIMESTEPS
+
 PATCHES_PER_S = 6.25  # 25 latent frames/s, 4 frames per patch
 
 
@@ -30,8 +32,8 @@ def main() -> int:
     ap.add_argument("--rows", default="1,2,4,8,16")
     ap.add_argument("--patches", type=int, default=30, help="Patches decoded per line in each run")
     ap.add_argument("--warmup", type=int, default=4, help="Steps left out of the timing (compile, caches)")
-    ap.add_argument("--inference-timesteps", type=int, default=20)
-    ap.add_argument("--cfg-value", type=float, default=2.0)
+    ap.add_argument("--inference-timesteps", type=int, default=DEFAULT_INFERENCE_TIMESTEPS)
+    ap.add_argument("--cfg-value", type=float, default=DEFAULT_CFG_VALUE)
     args = ap.parse_args()
 
     import torch

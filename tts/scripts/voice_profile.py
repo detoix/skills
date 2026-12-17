@@ -107,7 +107,7 @@ def summary(trials):
 
 
 def build(manifest):
-    from narrate import read_bank, sha
+    from narrate import sha
 
     config = json.loads(manifest.read_text(encoding="utf-8"))
     language = config["language"]
@@ -115,15 +115,13 @@ def build(manifest):
         raise ValueError("Set the narration language for this profile")
     root = manifest.parent
     library = root / config["library"]
-    bank = read_bank(library)
-    prompts = {}
-    for mood, entry in bank.items():
-        digest = sha(library / entry["file"])
-        if digest != entry["sha256"]:
-            raise ValueError(f"Bank checksum changed: {mood}")
-        prompts[digest] = mood
-    if not prompts or len(prompts) != len(bank):
-        raise ValueError("Use a nonempty library with a distinct sample for each mood")
+    reference = sha(library / "voice.wav")
+
+    def group(generation):
+        if (generation.get("mode") != "controllable cloning"
+                or generation.get("reference_sha256") != reference):
+            raise ValueError("Expected direct synthesis with the approved reference")
+        return generation.get("mood", "all")
 
     def inspect(project, record):
         folder = root / config["projects"][project]
@@ -146,10 +144,7 @@ def build(manifest):
         for line, rec in takes.items():
             digest = rec["sha256"]
             selected[project, line] = digest
-            prompt = (rec.get("generation") or {}).get("prompt_sha256")
-            if prompt not in prompts:
-                raise ValueError(f"Unknown prompt for {project}/{line}")
-            mood = prompts[prompt]
+            mood = group(rec.get("generation") or {})
             data = inspect(project, rec)
             if digest in rejected:
                 excluded.append(dict(project=project, line=line, reason="excluded by listener"))
@@ -175,11 +170,11 @@ def build(manifest):
             data = inspect(project, option)
             if option["label"] == trial["selected"] and data["sha256"] != selected[project, trial["line"]]:
                 raise ValueError(f"Listening choice and installed take disagree: {trial['line']}")
-            options.append(dict(label=option["label"], mood=prompts[option["prompt_sha256"]], **data))
+            options.append(dict(label=option["label"], mood=group(option["generation"]), **data))
         trials.append(evaluate(rows, trial, options))
     moods = calibrate(rows, config["retry_mad"]) if "retry_mad" in config else describe(rows)
     return {"version": 1, "language": language, "manifest_sha256": sha(manifest),
-            "project_sha256": sources, "prompts": prompts, "reference_n": len(rows),
+            "project_sha256": sources, "reference_sha256": reference, "reference_n": len(rows),
             "excluded": excluded, "moods": moods, "summary": summary(trials), "trials": trials}
 
 
@@ -191,7 +186,7 @@ def main():
     check = commands.add_parser("inspect")
     check.add_argument("profile", type=Path)
     check.add_argument("wav", type=Path)
-    check.add_argument("--mood", required=True)
+    check.add_argument("--mood", default="all")
     check.add_argument("--language", required=True)
     check.add_argument("--asr-cache", type=Path)
     args = parser.parse_args()

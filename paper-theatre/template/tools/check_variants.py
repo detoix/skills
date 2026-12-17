@@ -47,7 +47,7 @@ def collect(lines, folder, targets, history, candidates, generated=False):
                 raise ValueError(f"Generated file or provenance mismatch: {path}")
             continue
         gen = rec.get("generation") or {}
-        if line.get("mood") and gen.get("prompt_mood") != line["mood"]:
+        if line.get("mood") and gen.get("mood") != line["mood"]:
             if generated:
                 raise ValueError(f"Unexpected mood: {variant}")
             continue
@@ -62,7 +62,7 @@ def collect(lines, folder, targets, history, candidates, generated=False):
                 qa["match"] = prior["match"]
                 qa["flags"].append(prior["match"]["kind"])
         c = dict(variant=variant, file=str(path.relative_to(ROOT)), provenance=rec, sha256=rec["sha256"],
-                 qa=qa, mood=gen.get("prompt_mood"), prompt_sha256=gen.get("prompt_sha256"), metrics={})
+                 qa=qa, mood=gen.get("mood"), reference_sha256=gen.get("reference_sha256"), metrics={})
         candidates[lid].append(c)
         if "invalid_audio" not in qa["flags"]:
             todo.append((path, line, c))

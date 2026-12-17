@@ -15,6 +15,8 @@ import sys
 from collections import deque
 from dataclasses import dataclass, field
 
+from voxcpm_tts import DEFAULT_CFG_VALUE, DEFAULT_INFERENCE_TIMESTEPS
+
 
 def _hide_mismatched_triton():
     """Inductor can attempt to import ``triton_key`` from a mismatched Triton build.
@@ -32,8 +34,6 @@ _hide_mismatched_triton()
 import torch  # noqa: E402
 import torch.nn.functional as F  # noqa: E402
 from voxcpm.modules.minicpm4 import model as minicpm  # noqa: E402
-
-STREAMING_PREFIX_LEN = 4  # upstream default: trailing prompt patches decoded with continuation output
 
 
 def _attention_step(self, hidden_states, position_emb, position_id, kv_cache):
@@ -167,7 +167,6 @@ class Job:
 class Row:
     job: Job
     position: int
-    context: list = field(default_factory=list)
     patches: list = field(default_factory=list)
 
 
@@ -177,14 +176,19 @@ def generate_many(
     prompt_cache,
     seed,
     rows=4,
-    inference_timesteps=20,
-    cfg_value=2.0,
+    inference_timesteps=DEFAULT_INFERENCE_TIMESTEPS,
+    cfg_value=DEFAULT_CFG_VALUE,
     min_len=2,
     max_len=4096,
     retry_badcase_max_times=3,
     retry_badcase_ratio_threshold=6.0,
+    seeds=None,
 ):
-    """Yield ``(index, waveform, info)`` as lines finish; line ``i`` (0-based) uses noise seed ``seed + i``."""
+    """Yield each line with its own seed, including sparse script selections."""
+    if seeds is None:
+        seeds = [seed + i for i in range(len(texts))]
+    if len(seeds) != len(texts):
+        raise ValueError("Expected one seed per line")
     jobs = deque()
     for index, text in enumerate(texts):
         text = re.sub(r"\s+", " ", text.replace("\n", " "))
@@ -194,7 +198,7 @@ def generate_many(
                 text=text,
                 inputs=build_inputs(model, text, prompt_cache, max_len, retry_badcase_ratio_threshold),
                 target_len=len(model.text_tokenizer(text)),
-                generator=torch.Generator().manual_seed(seed + index),
+                generator=torch.Generator().manual_seed(seeds[index]),
             )
         )
 
@@ -228,10 +232,6 @@ def generate_many(
         residual_cache.load(row_index, residual_kv)
 
         row = Row(job=job, position=text.size(1))
-        if feat_mask[0, -1].item() == 1:
-            audio_indices = feat_mask.squeeze(0).nonzero(as_tuple=True)[0]
-            context_len = min(STREAMING_PREFIX_LEN - 1, len(audio_indices))
-            row.context = list(feat[:, audio_indices[-context_len:]].split(1, dim=1))
         return row, enc_outputs[:, -1], residual_outputs[:, -1], feat[:, -1].clone()
 
     def finish(row):
@@ -243,11 +243,10 @@ def generate_many(
             if job.attempt < retry_badcase_max_times:
                 jobs.appendleft(job)
                 return None
-        seq = torch.cat(row.context + row.patches, dim=1)  # [1, t, p, d]
+        seq = torch.cat(row.patches, dim=1)  # [1, t, p, d]
         latent = seq.permute(0, 3, 1, 2).reshape(1, seq.size(-1), -1)
         audio = model.audio_vae.decode(latent)
-        skip = model.patch_size * model._decode_chunk_size * len(row.context)
-        return audio[..., skip:].squeeze(1).squeeze(0)
+        return audio.squeeze(1).squeeze(0)
 
     def fill(row_index, row, hidden, residual, prefix):
         nonlocal lm_hidden, residual_hidden, cond

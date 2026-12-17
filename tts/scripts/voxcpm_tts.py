@@ -8,8 +8,8 @@ from pathlib import Path
 
 DEFAULT_MODEL_ID = "openbmb/VoxCPM2"
 DEFAULT_DEVICE = "auto"
-DEFAULT_CFG_VALUE = 2.0
-DEFAULT_INFERENCE_TIMESTEPS = 20
+DEFAULT_CFG_VALUE = 2.2
+DEFAULT_INFERENCE_TIMESTEPS = 30
 DEFAULT_OUTPUT_PATH = Path("voxcpm_output.wav")
 DEFAULT_ROWS = 4
 
@@ -46,21 +46,6 @@ def require_file(path: str | None, label: str) -> Path | None:
     if not resolved.exists():
         raise FileNotFoundError(f"{label} does not exist: {resolved}")
     return resolved
-
-
-def resolve_prompt_text(args: argparse.Namespace) -> str | None:
-    if args.prompt_text and args.prompt_file:
-        raise ValueError("Use either --prompt-text or --prompt-file, not both.")
-    if args.prompt_file:
-        return require_file(args.prompt_file, "prompt text file").read_text(encoding="utf-8").strip()
-    if args.prompt_text:
-        return args.prompt_text.strip()
-    return None
-
-
-def validate_prompt_args(prompt_audio: Path | None, prompt_text: str | None) -> None:
-    if (prompt_audio is None) != (prompt_text is None):
-        raise ValueError("--prompt-audio requires --prompt-text or --prompt-file, and vice versa.")
 
 
 def build_final_text(text: str, control: str | None) -> str:
@@ -101,10 +86,7 @@ def run_single(args: argparse.Namespace) -> Path:
         raise ValueError("--text is required unless --input is used for batch mode.")
 
     VoxCPM, torch, sf = _import_runtime()
-    prompt_audio = require_file(args.prompt_audio, "prompt audio")
     reference_audio = require_file(args.reference_audio, "reference audio")
-    prompt_text = resolve_prompt_text(args)
-    validate_prompt_args(prompt_audio, prompt_text)
     seed = args.seed if args.seed is not None else random.randrange(2**31)
 
     model = None
@@ -115,8 +97,6 @@ def run_single(args: argparse.Namespace) -> Path:
             torch.manual_seed(seed)
             wav = model.generate(
                 text=target_text,
-                prompt_wav_path=str(prompt_audio) if prompt_audio else None,
-                prompt_text=prompt_text,
                 reference_wav_path=str(reference_audio) if reference_audio else None,
                 cfg_value=args.cfg_value,
                 inference_timesteps=args.inference_timesteps,
@@ -145,14 +125,10 @@ def read_batch_texts(input_path: Path) -> list[str]:
     return [text for text in texts if text]
 
 
-def build_prompt_cache(model, prompt_text: str | None, prompt_audio: Path | None, reference_audio: Path | None):
-    if prompt_audio is None and reference_audio is None:
+def build_prompt_cache(model, reference_audio: Path | None):
+    if reference_audio is None:
         return None
-    return model.tts_model.build_prompt_cache(
-        prompt_text=prompt_text,
-        prompt_wav_path=str(prompt_audio) if prompt_audio else None,
-        reference_wav_path=str(reference_audio) if reference_audio else None,
-    )
+    return model.tts_model.build_prompt_cache(reference_wav_path=str(reference_audio))
 
 
 def run_batch_cached(args: argparse.Namespace) -> None:
@@ -165,12 +141,9 @@ def run_batch_cached(args: argparse.Namespace) -> None:
         raise ValueError(f"input file is empty: {input_path}")
 
     VoxCPM, torch, sf = _import_runtime()
-    prompt_audio = require_file(args.prompt_audio, "prompt audio")
     reference_audio = require_file(args.reference_audio, "reference audio")
-    prompt_text = resolve_prompt_text(args)
-    validate_prompt_args(prompt_audio, prompt_text)
-    if prompt_audio is None and reference_audio is None:
-        raise ValueError("cached batch requires --reference-audio or --prompt-audio with prompt text.")
+    if reference_audio is None:
+        raise ValueError("cached batch requires --reference-audio.")
 
     output_dir = Path(args.output_dir)
     output_dir.mkdir(parents=True, exist_ok=True)
@@ -179,7 +152,7 @@ def run_batch_cached(args: argparse.Namespace) -> None:
     started = time.perf_counter()
     model = load_model(VoxCPM, torch, args)
     loaded_at = time.perf_counter()
-    prompt_cache = build_prompt_cache(model, prompt_text, prompt_audio, reference_audio)
+    prompt_cache = build_prompt_cache(model, reference_audio)
     cache_at = time.perf_counter()
     print(f"Model loaded in {loaded_at - started:.2f}s; prompt cache built in {cache_at - loaded_at:.2f}s")
 
@@ -263,10 +236,7 @@ def run_fast(args: argparse.Namespace, texts: list[str], outputs: list[Path], ba
     import voxcpm_fast
 
     VoxCPM, torch, sf = _import_runtime()
-    prompt_audio = require_file(args.prompt_audio, "prompt audio")
     reference_audio = require_file(args.reference_audio, "reference audio")
-    prompt_text = resolve_prompt_text(args)
-    validate_prompt_args(prompt_audio, prompt_text)
     seed = args.seed if args.seed is not None else random.randrange(2**31)
 
     started = time.perf_counter()
@@ -290,7 +260,7 @@ def run_fast(args: argparse.Namespace, texts: list[str], outputs: list[Path], ba
                 model.tts_model.feat_decoder.estimator = voxcpm_fast.CompiledOrEager(
                     model.tts_model.feat_decoder.estimator
                 )
-    prompt_cache = build_prompt_cache(model, prompt_text, prompt_audio, reference_audio)
+    prompt_cache = build_prompt_cache(model, reference_audio)
     texts = [maybe_normalize_text(model, build_final_text(text, args.control), args.normalize) for text in texts]
     print(f"Model and prompt ready in {time.perf_counter() - started:.2f}s")
 
@@ -331,9 +301,6 @@ def build_arg_parser() -> argparse.ArgumentParser:
     parser.add_argument("--output", default=str(DEFAULT_OUTPUT_PATH), help="Single-output WAV path")
     parser.add_argument("--input", help="Batch mode input text file, one target utterance per line")
     parser.add_argument("--output-dir", help="Batch mode output directory")
-    parser.add_argument("--prompt-audio", help="Prompt audio file path; requires --prompt-text or --prompt-file")
-    parser.add_argument("--prompt-text", help="Exact transcript of --prompt-audio")
-    parser.add_argument("--prompt-file", help="UTF-8 file containing exact prompt transcript")
     parser.add_argument("--reference-audio", "--reference", dest="reference_audio", help="Reference audio file path")
     parser.add_argument("--control", help="Optional VoxCPM2 control instruction")
     parser.add_argument("--normalize", action="store_true", help="Enable VoxCPM text normalization")

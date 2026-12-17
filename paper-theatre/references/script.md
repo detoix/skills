@@ -4,7 +4,7 @@
 
 - Scenes as `## N. Scene title` — the titles become chapters. Count them from the target length (about a minute per scene for long-form).
 - Each scene: lines of 1–3 sentences, one line = one take. Under the lines, a `> Picture:` paragraph says what is on stage and which cut-outs it needs.
-- Each line starts with an English delivery instruction in parentheses, then the text in the narration language.
+- Each line starts with a delivery instruction in the narration language in parentheses, then the text in the narration language.
 - The first scene opens on a concrete moment (a year, a place, a person doing something), turns it into the question the film answers, and ends on the title card. The last scene returns to the opening image with the answer.
 - A long film asks the viewer once to like and subscribe: one line of its own at the close of the second chapter, a short lead-in to what comes next and then the channel's plain ask, with a picture beat of its own (the channel's name on a card, a figure from the film reacting to the ask). Not in the opening, not twice, not as a closing tag after the answer.
 
@@ -34,4 +34,4 @@
 
 ## Delivery instructions
 
-English, concrete, 2–4 qualities specifying emotion, pace and emphasis. Vary them along each scene's arc. Let the delivery set the pace of the opening and any reveal.
+Use the language of the spoken line. Give 2–4 concrete cues for emotion, pace and emphasis. For example, a Polish line could begin with `(spokojnie, z ciekawością)`. Vary them along each scene's arc. Let the delivery set the pace of the opening and any reveal.

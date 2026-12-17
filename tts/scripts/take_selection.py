@@ -15,12 +15,12 @@ def load_profile(library, language):
     """Use only the current library's language-specific profile, when available."""
     if not library or not language or not all(c.isalnum() or c in "-_" for c in language):
         return None
-    path = Path(library) / "profiles" / (language + ".json")
+    path = Path(library) / "profiles" / "direct" / (language + ".json")
     if not path.is_file():
         return None
     raw = path.read_bytes()
     data = json.loads(raw)
-    if data["version"] != 1 or data["language"] != language:
+    if data["version"] != 1 or data["language"] != language or not data.get("reference_sha256"):
         raise ValueError(f"Incompatible voice profile: {path}")
     return {**data, "sha256": hashlib.sha256(raw).hexdigest()}
 
@@ -40,8 +40,8 @@ def assess(candidate, profile):
     if not profile:
         return evidence
     mood = candidate["mood"]
-    if not mood or profile["prompts"].get(candidate["prompt_sha256"]) != mood:
-        return dict(evidence, status="incompatible_prompt")
+    if not mood or profile["reference_sha256"] != candidate["reference_sha256"]:
+        return dict(evidence, status="incompatible_reference")
     group = profile["moods"].get(mood, {})
     diffs, keys, costs = distances(profile["moods"], [candidate])
     evidence.update(profile_sha256=profile["sha256"], deviations=diffs[0], metrics=keys)
@@ -93,10 +93,9 @@ def choose(candidates, profile=None):
         return passed[0], {"method": "only_clean" if clean(passed[0]) else "review"}
     reason = "no_profile"
     if profile:
-        prompts = profile["prompts"]
-        keys = {(c["mood"], c["prompt_sha256"]) for c in passed}
-        reason = "incompatible_prompts"
-        if len(keys) == 1 and all(m and prompts.get(h) == m for m, h in keys):
+        keys = {(c["mood"], c["reference_sha256"]) for c in passed}
+        reason = "incompatible_references"
+        if len(keys) == 1 and all(m and h == profile["reference_sha256"] for m, h in keys):
             _, common, costs = distances(profile["moods"], passed)
             if "mean_distance" in costs:
                 for c, value in zip(passed, costs["mean_distance"]):

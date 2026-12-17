@@ -86,7 +86,7 @@ def transcribe(paths, verbose=False):
         self.make_film("en", "One.")
         (self.root/"script.md").write_text("## 1. Pilot\n(calm)One.\n## 2. Next\n(calm)Two.\n(calm)Three.\n")
         config = json.loads((self.root/"film.json").read_text())
-        config["voice_library"] = "bank-root"
+        config["voice_library"] = "voice-root"
         (self.root/"film.json").write_text(json.dumps(config))
         self.run_script("script.py")
         (self.tools/"asr.py").write_text("""
@@ -165,12 +165,12 @@ for i, line in enumerate(lines, 1):
         config["voice_library"] = "library"
         (self.root/"film.json").write_text(json.dumps(config))
         self.run_script("script.py")
-        profiles = self.root/"library/profiles"
+        profiles = self.root/"library/profiles/direct"
         profiles.mkdir(parents=True)
         stats = {k: dict(n=20, median=v, mad=1 if k=="pitch_hz" else 100)
                  for k,v in dict(pitch_hz=120, pitch_range_st=0, energy_range_db=0,
                                  high_low_db=0, voiced_fraction=1, pause_fraction=0).items()}
-        profile = dict(version=1,language="en",prompts={"sample":"calm"},
+        profile = dict(version=1,language="en",reference_sha256="voice",
                        moods={"calm": dict(metrics=stats,retry={"limit":2})})
         (profiles/"en.json").write_text(json.dumps(profile))
         (self.tools/"asr.py").write_text("""
@@ -205,7 +205,7 @@ for i,line in enumerate(lines,1):
     sf.write(out,np.pad(x,(1600,0)),16000)
     takes[line['id']] = dict(text=line['say'],direction=line['direction'],
         sha256=hashlib.sha256(out.read_bytes()).hexdigest(),
-        generation=dict(prompt_mood='calm',prompt_sha256='sample'))
+        generation=dict(mood='calm',reference_sha256='voice'))
 (folder/'provenance.json').write_text(json.dumps(dict(takes=takes)))
 """)
         subprocess.run([sys.executable,"-B",self.tools/"auto_voice.py"], cwd=self.root, check=True,

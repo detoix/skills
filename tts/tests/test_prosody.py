@@ -105,17 +105,15 @@ class Profile(unittest.TestCase):
         with self.assertRaises(ValueError):
             evaluate(rows, trial, options[:1]*2)
 
-    def test_build_verifies_bank_and_wav(self):
+    def test_build_verifies_reference_and_wav(self):
         with tempfile.TemporaryDirectory() as td:
             root = Path(td)
             (root/"audio").mkdir()
-            (root/"bank").mkdir()
-            wav = root/"ref.wav"
+            wav = root/"voice.wav"
             sf.write(wav, tone(120), 16000)
             key = sha(wav)
-            sample = dict(file="ref.wav", sha256=key)
-            (root/"bank/bank.json").write_text(json.dumps({"a": sample}))
-            rec = dict(sample, generation={"prompt_sha256": key})
+            sample = dict(file="voice.wav", sha256=key)
+            rec = dict(sample, generation={"mode": "controllable cloning", "reference_sha256": key})
             (root/"audio/provenance.json").write_text(json.dumps({"takes": {"line": rec, "again": rec}}))
             manifest = root/"experiment.json"
             manifest.write_text(json.dumps(dict(language="en", library=".", projects={"one": "."})))
@@ -123,20 +121,20 @@ class Profile(unittest.TestCase):
             self.assertEqual(result["reference_n"], 1)
             self.assertEqual(result["excluded"][0]["reason"], "duplicate")
             sf.write(wav, tone(140), 16000)
-            with self.assertRaisesRegex(ValueError, "Bank checksum"):
+            with self.assertRaisesRegex(ValueError, "approved reference"):
                 build(manifest)
 
 
 class ProductionSelection(unittest.TestCase):
     def candidate(self, hz, flags=(), errors=()):
         return dict(first_word_ok=True, edits=list(errors), wer=len(errors)/10, qa=dict(flags=list(flags)),
-                    metrics={"pitch_hz":hz, "a":1, "b":1, "c":1, "d":1}, mood="test", prompt_sha256="prompt")
+                    metrics={"pitch_hz":hz, "a":1, "b":1, "c":1, "d":1}, mood="test", reference_sha256="voice")
 
     def test_shared_holdout_score_and_quality_priority(self):
         from take_selection import choose
         opts = [self.candidate(x) for x in (88, 102, 120)]
         values = {k:dict(n=11, median=100 if k=="pitch_hz" else 1, mad=1) for k in opts[0]["metrics"]}
-        profile = dict(prompts={"prompt":"test"}, sha256="hash", moods={"test":dict(metrics=values)})
+        profile = dict(reference_sha256="voice", sha256="hash", moods={"test":dict(metrics=values)})
         winner, result = choose(opts, profile)
         self.assertIs(winner, opts[1])
         self.assertEqual(result["method"],"mean_distance")
@@ -145,8 +143,8 @@ class ProductionSelection(unittest.TestCase):
             self.assertIs(choose([flagged,*opts], profile)[0], opts[1])
         self.assertIsNone(choose([self.candidate(100,["identical"]),self.candidate(98,["invalid_audio"])],profile)[0])
         self.assertIs(choose(opts, None)[0], opts[0])
-        opts[1]["prompt_sha256"] = "different"
-        self.assertEqual(choose(opts,profile)[1]["reason"], "incompatible_prompts")
+        opts[1]["reference_sha256"] = "different"
+        self.assertEqual(choose(opts,profile)[1]["reason"], "incompatible_references")
 
     def test_no_profile_and_language_specific_loading(self):
         from take_selection import choose, load_profile
@@ -154,11 +152,11 @@ class ProductionSelection(unittest.TestCase):
         self.assertEqual(choose([take],{})[1]["method"], "only_clean")
         with tempfile.TemporaryDirectory() as td:
             library = Path(td)
-            (library/"profiles").mkdir()
-            (library/"profiles/en.json").write_text(json.dumps({"language":"en","version":1}))
+            (library/"profiles/direct").mkdir(parents=True)
+            (library/"profiles/direct/en.json").write_text(json.dumps({"language":"en","version":1,"reference_sha256":"voice"}))
             self.assertIsNone(load_profile(library, "de"))
             self.assertEqual(load_profile(library, "en")["language"], "en")
-            (library/"profiles/pl.json").write_text(json.dumps({"language":"en","version":1}))
+            (library/"profiles/direct/pl.json").write_text(json.dumps({"language":"en","version":1,"reference_sha256":"voice"}))
             with self.assertRaises(ValueError):
                 load_profile(library,"pl")
 
@@ -180,7 +178,7 @@ class ProductionSelection(unittest.TestCase):
         original = self.candidate(128)
         values = {k:dict(n=20, median=100 if k=="pitch_hz" else 1, mad=1) for k in original["metrics"]}
         group = dict(metrics=values, retry={"limit":2})
-        profile = dict(prompts={"prompt":"test"}, sha256="hash", moods={"test":group})
+        profile = dict(reference_sha256="voice", sha256="hash", moods={"test":group})
         self.assertIs(choose([original],profile)[0], original)
         self.assertFalse(clean(original))
         self.assertEqual(original["prosody"]["reasons"], ["atypical_delivery"])
@@ -192,11 +190,11 @@ class ProductionSelection(unittest.TestCase):
         good = self.candidate(101)
         self.assertIs(choose([original, good], profile)[0], good)
         self.assertTrue(clean(good))
-        original["prompt_sha256"] = "other"
+        original["reference_sha256"] = "other"
         choose([original], profile)
         self.assertTrue(clean(original))
         self.assertNotIn("distance", original)
-        self.assertEqual(original["prosody"]["status"], "incompatible_prompt")
+        self.assertEqual(original["prosody"]["status"], "incompatible_reference")
 
     def test_local_pause_timing_and_punctuation(self):
         from prosody import short_word_pause
@@ -212,7 +210,7 @@ class ProductionSelection(unittest.TestCase):
         values = {k:dict(n=15, median=v, mad=1) for k,v in a["metrics"].items()}
         values["pulses_per_s"] = dict(n=15,median=4,mad=1)
         group = dict(metrics=values,retry={"limit":2})
-        profile = dict(prompts={"prompt":"test"}, sha256="hash", moods={"test":group})
+        profile = dict(reference_sha256="voice", sha256="hash", moods={"test":group})
         choose([a], profile)
         self.assertFalse(clean(a))
         self.assertEqual(a["prosody"]["reasons"], ["unexpected_pause"])

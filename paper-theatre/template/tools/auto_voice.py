@@ -37,7 +37,7 @@ def prepare(narr, scenes, redo):
             raise ValueError(f"{lid}: stale or unverified installed take. Check the script and use --redo {lid} if intended.")
         kept[lid] = {"kept": True, "sha256": files[path]}
         # A listener may have chosen a different delivery of the same words.
-        mood = (rec.get("generation") or {}).get("prompt_mood")
+        mood = (rec.get("generation") or {}).get("mood")
         if line.get("mood") and mood != line["mood"]:
             print(f"{lid}: retaining installed mood {mood}, requested {line['mood']}")
     return targets, kept, files
@@ -99,7 +99,7 @@ def main():
     parser.add_argument("--scenes", default="all", help="all or comma-separated scene numbers")
     parser.add_argument("--redo", default="", help="explicitly replace only these installed IDs, comma-separated")
     parser.add_argument("--variants", type=int, choices=range(1, 5), help="initial takes per new line")
-    parser.add_argument("--retries", type=int, choices=range(0, 3), default=1, help="extra rounds of three attempts")
+    parser.add_argument("--retries", type=int, choices=(0, 1), default=1, help="one extra round of three attempts")
     parser.add_argument("--plan", action="store_true", help="read-only preflight")
     args = parser.parse_args()
     narration = AUDIO / "narration.json"
@@ -118,7 +118,7 @@ def main():
         parser.error("Set voice_library in film.json")
     library = (ROOT / config["voice_library"]).expanduser().resolve()
     profile = load_profile(library, config["language"])
-    print("Mood profile:", profile["sha256"] if profile else "none, using word and audio checks")
+    print("Mood profile:", profile["sha256"] if profile else "none, measuring prosody without calibrated limits")
     if profile:
         print("Moods with prosody retries:", sorted(m for m, g in profile["moods"].items() if "retry" in g))
     targets, kept, audio_files = prepare(narr, scenes, redo)

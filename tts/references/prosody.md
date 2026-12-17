@@ -10,9 +10,9 @@ Use raw, single-speaker WAVs before edits. Both tools print JSON. They run in th
 
 ## Production selection
 
-Build the profile from earlier projects only. Save it as `profiles/<language>.json` inside the voice library, for example `profiles/en.json`. Use a separate manifest for each language. The film driver reads the exact language tag, checks that candidates share a prompt hash listed under their mood and records the profile hash with the decision. Rebuild the private profile when replacing samples. New moods and languages can start with ordinary word and waveform checks.
+Build the profile from earlier approved direct recordings only. Save it as `profiles/direct/<language>.json` inside the voice library. Use a separate manifest for each language. Candidates must share the same reference hash and delivery group. The optional line field `mood` labels that group. Untagged lines share the group `all`. These labels only affect calibration. The film driver records the profile hash with the decision. Until a matching profile is ready, use word and waveform checks and retain the acoustic measurements.
 
-Every readable candidate gets the same measurements, including ones with word edits. Inspect `prosody.status`, per-feature deviations, distance, limit and reasons. A compatible sample and at least five supported features including pitch are required for a distance. With an uncalibrated profile the score is diagnostic for a single take and still ranks comparable attempts.
+Every readable candidate gets the same measurements, including ones with word edits. Inspect `prosody.status`, per-feature deviations, distance, limit and reasons. A matching reference and at least five supported features including pitch are required for a distance. With an uncalibrated profile the score is diagnostic for a single take and still ranks comparable attempts.
 
 ### Calibrating retries
 
@@ -52,12 +52,12 @@ Create one private manifest per voice and language. Resolve the library and proj
 }
 ```
 
-Choose projects with the same speaker and prompt library. The builder checks bank sample hashes, maps prompts by SHA-256, verifies take hashes and counts each WAV once. A changed bank, missing prompt or changed WAV stops the build. Keep the references representative. Installed takes can include automated choices. Treat the profile as a description of the existing recordings.
+Choose projects with the same speaker and `voice.wav`. The builder verifies the generation mode, reference and take hashes and counts each WAV once. Keep the references representative. Installed takes can include automated choices. Treat the profile as a description of the existing recordings.
 
 Each mood has independent medians and median absolute deviations (MAD). Signed deviations use (value − median) / (1.4826 × MAD). Features with fewer than ten observations or zero MAD have no deviation. Inspect unusual values by ear in their sentence context. Check the calibrated limit for individual attempts and compare shared features for ranking.
 
 ## Optional listening trials
 
-Add a `trials` list for an offline comparison. Each entry contains `project`, `line`, `source` (listening record), `selected` (unique human choice) and `options` (the complete audition set). Each option contains a unique `label`, project-relative `file`, WAV `sha256` and `prompt_sha256` from the original generation record. Verify the listening history before adding it. Omit ambiguous approvals. The installed take must match the recorded choice.
+Add a `trials` list for an offline comparison. Each entry contains `project`, `line`, `source` (listening record), `selected` (unique human choice) and `options` (the complete audition set). Each option contains a unique `label`, project-relative `file`, WAV `sha256` and the original `generation` object. Verify the listening history before adding it. Omit ambiguous approvals. The installed take must match the recorded choice.
 
 The experiment excludes the entire tested project and all candidate hashes from its reference data. It evaluates closeness on each shared measurement, then the equal-weight mean absolute deviation across at least five shared measurements including median pitch. ASR confidence is a separate comparison when cache settings agree. A tie splits credit. Chance is the sum of reciprocal candidate counts over eligible trials. Report coverage along with hits. Variation in spelling, mood and acting can influence a choice. Validate any promising rule on fresh independent preferences.
