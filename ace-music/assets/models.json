@@ -1,0 +1,27 @@
+{
+  "repo": "audio-cpp/ACE-Music-V1-Flash-GGUF",
+  "revision": "64e7b49ec800af688b0c7d7670d9274eb51fd8ec",
+  "default_model": "ace-music-v1-flash-q8_0.gguf",
+  "notices": [
+    "LICENSE",
+    "LICENSE-py3langid",
+    "NOTICE"
+  ],
+  "files": [
+    {
+      "name": "ace-music-v1-flash-q8_0.gguf",
+      "size": 6772986560,
+      "sha256": "ba4214d5165a7868c36971936d96da79d521d120c6bbadaa79bf7952400ea485"
+    },
+    {
+      "name": "ace-music-v1-flash-q4_0.gguf",
+      "size": 4889678528,
+      "sha256": "6c29a9a25f1f4f4d303f36437f0a7055d4ecffcedb7d6a8885d61370fb66b9b3"
+    },
+    {
+      "name": "ace-music-v1-flash-f16.gguf",
+      "size": 10301629120,
+      "sha256": "cc6ab39500275742269dd358fd52e9b02daf8dd08facd5465b8a8ee8ff0efb86"
+    }
+  ]
+}

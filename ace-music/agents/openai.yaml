@@ -1,0 +1,4 @@
+interface:
+  display_name: "ACE Music"
+  short_description: "Generate local music, underscores, jingles, and songs with ACE Music V1 Flash"
+  default_prompt: "Use $ace-music to generate music in the current project, matching the requested style, vocals, and duration."
