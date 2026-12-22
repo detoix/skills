@@ -1,4 +1,4 @@
 interface:
   display_name: "YouTube"
-  short_description: "Review schedules, comments and channel metrics"
-  default_prompt: "Use $youtube to check the selected channel’s queue, public comments and performance."
+  short_description: "Manage uploads, schedules, comments and analytics"
+  default_prompt: "Use $youtube to review the selected channel and prepare changes for approval."

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Check or publish one approved top-level comment through the YouTube Data API."""
+"""Check or publish one approved comment or reply through the YouTube Data API."""
 
 from __future__ import annotations
 
@@ -8,74 +8,10 @@ import json
 import re
 import sys
 import time
-from urllib.error import HTTPError, URLError
 from urllib.parse import urlencode
-from urllib.request import Request, urlopen
 
-from youtube_analytics_pull import default_base_dir, local_path
-
-
-SCOPE = "https://www.googleapis.com/auth/youtube.force-ssl"
-TOKEN_URL = "https://oauth2.googleapis.com/token"
-API_URL = "https://www.googleapis.com/youtube/v3/"
-
-
-class YouTubeError(Exception):
-    """Report a failure without including credentials or raw response bodies."""
-
-
-def request_json(url, *, label, data=None, headers=None):
-    try:
-        with urlopen(Request(url, data=data, headers=headers or {}), timeout=20) as response:
-            return json.load(response)
-    except HTTPError as error:
-        reason = None
-        try:
-            payload = json.load(error).get("error")
-            if isinstance(payload, dict):
-                reasons = payload.get("errors", [])
-                reason = reasons[0].get("reason") if reasons else payload.get("status")
-            elif isinstance(payload, str):
-                reason = payload
-        except ValueError:
-            pass
-        detail = f", {reason}" if isinstance(reason, str) and re.fullmatch(r"[a-zA-Z0-9_]{1,60}", reason) else ""
-        raise YouTubeError(f"{label}: HTTP {error.code}{detail}") from None
-    except (URLError, TimeoutError, ValueError):
-        raise YouTubeError(f"{label}: no usable response from Google.") from None
-
-
-def saved_access_token(paths):
-    failures = []
-    for path in paths:
-        try:
-            token = json.loads(path.read_text(encoding="utf-8"))
-            scopes = token.get("scopes", [])
-            if isinstance(scopes, str):
-                scopes = scopes.split()
-            if SCOPE not in scopes:
-                failures.append(f"{path.name}: missing youtube.force-ssl scope")
-                continue
-            fields = {key: token[key] for key in ("client_id", "client_secret", "refresh_token")}
-            fields["grant_type"] = "refresh_token"
-            response = request_json(TOKEN_URL, label=f"OAuth ({path.name})", data=urlencode(fields).encode())
-            return response["access_token"]
-        except FileNotFoundError:
-            failures.append(f"{path.name}: not found")
-        except (OSError, ValueError, KeyError, TypeError, AttributeError):
-            failures.append(f"{path.name}: unreadable or incomplete OAuth credentials")
-        except YouTubeError as error:
-            failures.append(str(error))
-    raise YouTubeError("Saved publishing authorization unavailable. " + "; ".join(failures))
-
-
-def youtube(access_token, resource, query, body=None):
-    headers = {"Authorization": f"Bearer {access_token}"}
-    data = None
-    if body is not None:
-        headers["Content-Type"] = "application/json"
-        data = json.dumps(body, ensure_ascii=False).encode()
-    return request_json(API_URL + resource + "?" + urlencode(query), label=resource, data=data, headers=headers)
+from youtube_analytics_pull import local_path
+from youtube_client import YouTubeError, publishing_token, youtube
 
 
 def verify_video(access_token, video_id):
@@ -89,59 +25,69 @@ def verify_video(access_token, video_id):
     return channels[0], video
 
 
-def matching_comment(access_token, video_id, author_id, text, thread_id=None):
+def check_parent(token, video_id, parent):
+    items = youtube(token, "comments", {"part": "snippet", "id": parent}).get("items", [])
+    if (len(items) != 1 or items[0]["id"] != parent
+            or items[0]["snippet"].get("videoId") != video_id or items[0]["snippet"].get("parentId")):
+        raise YouTubeError("Expected a top-level comment on the selected video.")
+
+
+def matching_comment(token, video_id, author_id, text, parent=None, inserted_id=None):
+    resource = "comments" if parent else "commentThreads"
     query = {"part": "snippet", "textFormat": "plainText"}
-    if thread_id:
-        query["id"] = thread_id
+    if inserted_id:
+        query["id"] = inserted_id
     else:
-        query.update(videoId=video_id, maxResults=100)
+        query["parentId" if parent else "videoId"] = parent or video_id
+        query["maxResults"] = 100
     while True:
-        page = youtube(access_token, "commentThreads", query)
-        for thread in page.get("items", []):
-            snippet = thread["snippet"]
-            comment = snippet["topLevelComment"]["snippet"]
-            content = comment.get("textOriginal", comment.get("textDisplay", ""))
-            if (
-                snippet["videoId"] == video_id
-                and comment.get("authorChannelId", {}).get("value") == author_id
-                and content == text
-            ):
-                return thread
+        page = youtube(token, resource, query)
+        for row in page.get("items", []):
+            comment = row if parent else row["snippet"]["topLevelComment"]
+            sn = comment["snippet"]
+            if (sn.get("videoId", row["snippet"].get("videoId")) == video_id
+                    and sn.get("parentId") == parent
+                    and sn.get("authorChannelId", {}).get("value") == author_id
+                    and sn.get("textOriginal", sn.get("textDisplay", "")) == text):
+                public = (sn.get("moderationStatus") == "published" if parent
+                          else bool(row["snippet"].get("isPublic")))
+                return comment["id"], public
         if not page.get("nextPageToken"):
             return None
         query["pageToken"] = page["nextPageToken"]
 
 
-def report(status, video_id, thread, **details):
+def report(status, video_id, comment_id=None, **details):
     result = {"status": status, "video_id": video_id, **details}
-    if thread:
-        comment_id = thread["snippet"]["topLevelComment"]["id"]
+    if comment_id:
         result["url"] = "https://www.youtube.com/watch?" + urlencode({"v": video_id, "lc": comment_id})
     print(json.dumps(result, ensure_ascii=False), flush=True)
 
 
-def publish_comment(access_token, video_id, author_id, text):
-    body = {"snippet": {
-        "videoId": video_id,
-        "topLevelComment": {"snippet": {"textOriginal": text}},
-    }}
+def publish_comment(token, video_id, author_id, text, parent=None):
+    if parent:
+        resource = "comments"
+        snippet = {"parentId": parent, "textOriginal": text}
+    else:
+        resource = "commentThreads"
+        snippet = {"videoId": video_id, "topLevelComment": {"snippet": {"textOriginal": text}}}
     try:
-        inserted = youtube(access_token, "commentThreads", {"part": "snippet"}, body)
+        inserted = youtube(token, resource, {"part": "snippet"}, {"snippet": snippet})
     except YouTubeError as error:
-        raise YouTubeError(f"One POST was attempted. Check the existing comments before retrying. {error}") from None
+        raise YouTubeError(f"One POST was attempted. Check existing comments before retrying. {error}") from None
 
     for attempt in range(3):
         if attempt:
             time.sleep(2)
         try:
-            thread = matching_comment(access_token, video_id, author_id, text, inserted["id"])
-        except YouTubeError as error:
-            report("accepted_visibility_unconfirmed", video_id, inserted, detail=str(error))
-            return 1
-        if thread and thread["snippet"].get("isPublic"):
-            report("published", video_id, thread)
+            match = matching_comment(token, video_id, author_id, text, parent, inserted["id"])
+        except YouTubeError:
+            break
+        if match and match[1]:
+            report("published", video_id, match[0])
             return 0
-    report("accepted_visibility_unconfirmed", video_id, inserted)
+    comment_id = inserted["id"] if parent else inserted["snippet"]["topLevelComment"]["id"]
+    report("accepted_visibility_unconfirmed", video_id, comment_id)
     return 1
 
 
@@ -151,32 +97,35 @@ def main():
     mode.add_argument("--check", action="store_true", help="Check access, video, and matching comments without posting.")
     mode.add_argument("--publish", action="store_true", help="Submit the approved text once and verify public visibility.")
     parser.add_argument("--video-id", required=True, help="YouTube video ID.")
+    parser.add_argument("--parent-id", help="Reply to this top-level comment on the selected video.")
+    parser.add_argument("--channel-id", help="Require this authorized channel ID.")
     parser.add_argument("--token", type=local_path, help="Use this saved OAuth token file.")
     parser.add_argument("--text", required=True, help="Approved comment text.")
     args = parser.parse_args()
+    if args.parent_id is not None and not re.fullmatch(r"[a-zA-Z0-9_.-]+", args.parent_id):
+        parser.error("Expected one parent comment ID")
     text = args.text.strip()
     if not text or len(text) > 10_000:
         parser.error("comment text must be 1 to 10,000 characters")
     if not re.fullmatch(r"[A-Za-z0-9_-]{11}", args.video_id):
         parser.error("--video-id must be an 11-character YouTube video ID")
 
-    secrets = default_base_dir() / "secrets"
-    paths = [args.token] if args.token else [
-        secrets / "youtube_manage_token.json",
-        secrets / "youtube_token.json",
-    ]
     try:
-        access_token = saved_access_token(paths)
+        access_token = publishing_token(args.token)
         channel, video = verify_video(access_token, args.video_id)
-        existing = matching_comment(access_token, args.video_id, channel["id"], text)
+        if args.channel_id is not None and channel["id"] != args.channel_id:
+            raise YouTubeError("Account mismatch.")
+        if args.parent_id:
+            check_parent(access_token, args.video_id, args.parent_id)
+        existing = matching_comment(access_token, args.video_id, channel["id"], text, args.parent_id)
         if existing:
-            public = bool(existing["snippet"].get("isPublic"))
-            report("already_public" if public else "already_exists_visibility_unconfirmed", args.video_id, existing)
+            comment_id, public = existing
+            report("already_public" if public else "already_exists_visibility_unconfirmed", args.video_id, comment_id)
             return int(not public)
         if args.check:
-            report("ready", args.video_id, None, title=video["title"], channel=channel["snippet"]["title"])
+            report("ready", args.video_id, parent=args.parent_id, title=video["title"], channel=channel["snippet"]["title"])
             return 0
-        return publish_comment(access_token, args.video_id, channel["id"], text)
+        return publish_comment(access_token, args.video_id, channel["id"], text, args.parent_id)
     except YouTubeError as error:
         print(str(error), file=sys.stderr)
         return 1

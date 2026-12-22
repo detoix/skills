@@ -6,7 +6,7 @@ import re
 import sys
 from urllib.parse import urlencode
 
-from youtube_comment import YouTubeError, saved_access_token, youtube, default_base_dir
+from youtube_client import YouTubeError, owned_channel, publishing_token, youtube
 
 
 def pages(get, resource, query, limit=10):
@@ -73,12 +73,10 @@ def unanswered(get, owner):
 
 
 def inspect(get, expected, pins):
-    channels = get("channels", dict(part="contentDetails", mine="true"))["items"]
-    if [c["id"] for c in channels] != [expected]:
-        raise YouTubeError("Account mismatch. Select the matching authorization directory.")
+    channel = owned_channel(get, expected)
     out = dict(channel=expected, checked=datetime.now(timezone.utc).isoformat())
     try:
-        playlist = channels[0]["contentDetails"]["relatedPlaylists"]["uploads"]
+        playlist = channel["contentDetails"]["relatedPlaylists"]["uploads"]
         videos, complete, missing = uploads(get, playlist, pins)
         if any(v["snippet"]["channelId"] != expected for v in videos):
             raise YouTubeError("Video owner mismatch.")
@@ -106,9 +104,8 @@ def main():
     if not re.fullmatch(r"UC[\w-]{22}", args.channel_id, re.ASCII) or any(
             not re.fullmatch(r"[\w-]{11}", x, re.ASCII) for x in args.pin):
         parser.error("Expected channel and video IDs.")
-    base = default_base_dir() / "secrets"
     try:
-        token = saved_access_token([base / "youtube_manage_token.json", base / "youtube_token.json"])
+        token = publishing_token()
         data = inspect(lambda r, q: youtube(token, r, q), args.channel_id, args.pin)
     except YouTubeError as err:
         print(str(err), file=sys.stderr)
