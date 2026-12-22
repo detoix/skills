@@ -26,14 +26,17 @@ def uploads(get, playlist, pins):
     items, complete = pages(get, "playlistItems", dict(
         playlistId=playlist, part="contentDetails", maxResults=50,
         fields="nextPageToken,items(contentDetails/videoId)"))
-    ids = list(dict.fromkeys([*pins, *(i["contentDetails"]["videoId"] for i in items)]))
-    rows = []
+    # Keep playlist order for the recent window. Pins only extend the selection.
+    playlist_ids = [item["contentDetails"]["videoId"] for item in items]
+    ids = list(dict.fromkeys([*playlist_ids, *pins]))
+    rows = {}
     for i in range(0, len(ids), 50):
-        rows.extend(get("videos", dict(
+        result = get("videos", dict(
             id=",".join(ids[i:i+50]), part="snippet,status,contentDetails",
             fields="items(id,snippet(channelId,title,publishedAt),status(privacyStatus,publishAt,uploadStatus),contentDetails(duration,caption))"
-        ))["items"])
-    return rows, complete, sorted(set(ids) - {r["id"] for r in rows})
+        ))
+        rows.update((row["id"], row) for row in result.get("items", []))
+    return [rows[key] for key in ids if key in rows], complete, sorted(set(ids) - rows.keys())
 
 
 def unanswered(get, owner):
