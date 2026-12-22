@@ -45,6 +45,46 @@ class CredentialTests(unittest.TestCase):
         self.creds.refresh.assert_not_called()
         self.flow.from_client_secrets_file.assert_not_called()
 
+    def renew(self):
+        service = Mock()
+        service.channels.return_value.list.return_value.execute.return_value = {
+            "items": [{"id": "owner", "snippet": {"title": "test"}}]
+        }
+        with patch.dict(sys.modules, {"googleapiclient.discovery": SimpleNamespace(build=Mock(return_value=service))}):
+            import youtube_renew
+            self.creds.granted_scopes = youtube_renew.REQUIRED
+            with patch("builtins.print"):
+                youtube_renew.renew(self.client_path, self.token_path.parent, "owner")
+
+    def test_renew_saves_both_files_privately(self):
+        self.renew()
+        for name in ("youtube_manage_token.json", "youtube_token.json"):
+            path = self.token_path.parent / name
+            self.assertEqual(path.read_text(encoding="utf-8"), self.creds.to_json())
+            if os.name == "posix":
+                self.assertEqual(stat.S_IMODE(path.stat().st_mode), 0o600)
+
+    def test_failed_second_replace_restores_pair_or_removes_first_new_file(self):
+        directory = self.token_path.parent
+        manage = directory / "youtube_manage_token.json"
+        analytics = directory / "youtube_token.json"
+        replace = os.replace
+
+        def fail_second(src, dest):
+            if Path(dest) == analytics:
+                raise OSError("second replace failed")
+            return replace(src, dest)
+
+        for existing in (False, True):
+            with self.subTest(existing=existing):
+                if existing:
+                    manage.write_bytes(b"old management")
+                    analytics.write_bytes(b"old analytics")
+                before = {p.name: p.read_bytes() for p in directory.iterdir()}
+                with patch.object(os, "replace", side_effect=fail_second), self.assertRaisesRegex(OSError, "second replace"):
+                    self.renew()
+                self.assertEqual({p.name: p.read_bytes() for p in directory.iterdir()}, before)
+
     def test_refresh_replaces_the_saved_authorization(self):
         self.creds.expired = True
         self.creds.refresh.side_effect = lambda _: setattr(self.creds, "expired", False)

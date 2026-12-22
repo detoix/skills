@@ -3,7 +3,10 @@
 
 import argparse
 import logging
+import os
 from pathlib import Path
+import shutil
+import tempfile
 
 from google.auth.transport.requests import Request
 from google_auth_oauthlib.flow import InstalledAppFlow
@@ -18,6 +21,29 @@ REQUIRED = [*SCOPES, "https://www.googleapis.com/auth/youtube.force-ssl",
 def verify_grant(creds):
     if not creds.refresh_token or not set(REQUIRED).issubset(creds.granted_scopes or []):
         raise SystemExit("Google did not grant all requested permissions and offline access. Nothing saved.")
+
+
+def save_grant(directory, serialized):
+    """Stage both tokens before replacing either, then undo a partial update on error."""
+    directory.mkdir(parents=True, exist_ok=True)
+    manage = (directory / "youtube_manage_token.json").resolve()
+    analytics = (directory / "youtube_token.json").resolve()
+    with tempfile.TemporaryDirectory(dir=directory, prefix=".youtube-renew-") as tmp:
+        staged = Path(tmp)
+        backup = staged / "previous.json"
+        save_credentials(staged / "manage.json", serialized)
+        save_credentials(staged / "analytics.json", serialized)
+        if manage.exists():
+            shutil.copy2(manage, backup)
+        os.replace(staged / "manage.json", manage)
+        try:
+            os.replace(staged / "analytics.json", analytics)
+        except BaseException:
+            if backup.exists():
+                os.replace(backup, manage)
+            else:
+                manage.unlink(missing_ok=True)
+            raise
 
 
 def renew(client, directory, channel_id):
@@ -36,9 +62,7 @@ def renew(client, directory, channel_id):
     channels = youtube.channels().list(part="snippet", mine=True).execute().get("items", [])
     if [channel["id"] for channel in channels] != [channel_id]:
         raise SystemExit("The selected channel does not match the expected channel. Nothing saved.")
-    serialized = creds.to_json()
-    for name in ("youtube_manage_token.json", "youtube_token.json"):
-        save_credentials(directory / name, serialized)
+    save_grant(directory, creds.to_json())
     print("Analytics and publishing access verified for", channels[0]["snippet"]["title"])
     print("Both authorizations saved in", directory)
 
