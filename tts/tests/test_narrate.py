@@ -27,8 +27,10 @@ class NarrationTests(unittest.TestCase):
                       {"id": "second", "say": "Drugie zdanie.", "direction": "żywo"}]
         self.lines_path = self.root / "lines.json"
         self.lines_path.write_text(json.dumps(self.lines))
-        self.args = ["--library", str(self.root), "--lines", str(self.lines_path),
-                     "--native-config", str(self.root / "native.json")]
+        self.args = ["--library", str(self.root), "--lines", str(self.lines_path)]
+        defaults = patch.object(narrate, "default_native_config", return_value=self.root / "native.json")
+        defaults.start()
+        self.addCleanup(defaults.stop)
 
     def call(self, extra):
         with contextlib.redirect_stdout(io.StringIO()):
@@ -70,6 +72,30 @@ class NarrationTests(unittest.TestCase):
         self.assertEqual(voice, self.root / "voice.wav")
         self.assertEqual(lines[0]["input"], "(żywo)Drugie zdanie.")
         self.assertEqual(lines[0]["seed"], args.seed + 1)
+
+    def test_missing_explicit_native_config_never_falls_back(self):
+        out = self.root / "takes"
+        for options in (["--plan"], ["--out", str(out)], ["--engine", "native", "--out", str(out)]):
+            with self.subTest(options=options), patch.object(narrate, "generate") as generate:
+                with contextlib.redirect_stderr(io.StringIO()) as errors, self.assertRaises(SystemExit) as exc:
+                    self.call(["--native-config", str(self.root / "typo.json"), *options])
+                self.assertEqual(exc.exception.code, 2)
+                self.assertIn("typo.json", errors.getvalue())
+                generate.assert_not_called()
+                self.assertFalse(out.exists())
+
+    def test_native_engine_requires_a_config_during_preflight(self):
+        with contextlib.redirect_stderr(io.StringIO()), self.assertRaises(SystemExit):
+            self.call(["--engine", "native", "--plan"])
+
+    def test_explicit_native_config_overrides_default(self):
+        import native_narration
+
+        config = self.root / "selected.json"
+        config.write_text("{}")
+        with patch.object(native_narration, "generate") as generate:
+            self.assertEqual(self.call(["--native-config", str(config), "--out", str(self.root / "out")]), 0)
+        self.assertEqual(generate.call_args.args[0].native_config, config)
 
     def test_explicit_python_options_select_python_with_native_runtime_present(self):
         import native_narration

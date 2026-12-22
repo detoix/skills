@@ -28,7 +28,8 @@ The default installer sets up the Python adapter. Install a native engine and it
 For a fresh installation, follow the [Vulkan guide](references/native-vulkan.md).
 If you already have a compatible batch worker, see [Gufo Q8](#gufo-q8-batch-narration).
 
-For native narration, an explicit `--native-config` takes precedence. Otherwise
+An explicit `--native-config` must point to an existing file, even for `--plan`.
+When the option is omitted,
 `scripts/narrate.py` selects `.runtime/narrate.local.json` when present, then
 `.runtime/narrate.json`. Each file is a complete configuration. Both stay outside Git.
 

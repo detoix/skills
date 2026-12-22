@@ -157,8 +157,13 @@ def main(argv=None):
     ap.add_argument("--rows", type=int)
     ap.add_argument("--no-compile", action="store_true")
     ap.add_argument("--engine", choices=("python", "native"), default=None)
-    ap.add_argument("--native-config", type=Path, default=default_native_config(Path(__file__).resolve().parent.parent / ".runtime"))
+    ap.add_argument("--native-config", type=Path)
     a = ap.parse_args(argv)
+    native_required = a.native_config is not None or a.engine == "native"
+    if a.native_config is None:
+        a.native_config = default_native_config(Path(__file__).resolve().parent.parent / ".runtime")
+    if native_required and not a.native_config.is_file():
+        ap.error(f"--native-config file not found: {a.native_config}")
     python_options = a.no_compile or any(value is not None for value in (
         a.device, a.openvino_device, a.openvino_cache_dir, a.rows,
     ))
