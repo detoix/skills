@@ -144,6 +144,36 @@ class SetupTests(unittest.TestCase):
         checked.assert_called_once()
         self.assert_original_installation(metadata)
 
+    def test_successful_activation_updates_metadata_and_binaries(self):
+        self.existing_installation(backend="vulkan")
+        with self.mocked_build():
+            ace.setup(self.args(build_only=True), self.root)
+        self.assertEqual(ace.read_json(self.root / "install.json")["backend"], "cpu")
+        for name in ace.BINARIES:
+            self.assertEqual(ace.binary_path(self.root, name).read_bytes(), b"replacement executable fixture")
+        self.assertFalse(list(self.root.glob(".install-*")))
+
+    def test_partial_metadata_write_restores_binaries_and_preserves_metadata(self):
+        metadata = self.existing_installation(backend="vulkan")
+
+        def partial_write(path, data):
+            Path(path).write_bytes(b"{")
+            raise OSError("disk full")
+
+        with self.mocked_build(), patch.object(ace, "write_json", side_effect=partial_write):
+            with self.assertRaisesRegex(OSError, "disk full"):
+                ace.setup(self.args(build_only=True), self.root)
+        self.assert_original_installation(metadata)
+        self.assertFalse(list(self.root.glob(".install-*")))
+
+    def test_metadata_replace_failure_on_first_install_leaves_no_active_build(self):
+        with self.mocked_build(), patch.object(ace.os, "replace", side_effect=PermissionError):
+            with self.assertRaises(PermissionError):
+                ace.setup(self.args(build_only=True), self.root)
+        self.assertFalse((self.root / "install.json").exists())
+        self.assertFalse((self.root / "bin").exists())
+        self.assertFalse(list(self.root.glob(".install-*")))
+
     def test_backend_specific_setup_flags_are_validated(self):
         with self.assertRaisesRegex(ValueError, "--strix-halo-opt requires --backend hip"):
             ace.setup(self.args(backend="vulkan", strix_halo_opt=True), self.root)

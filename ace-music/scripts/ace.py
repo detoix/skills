@@ -331,19 +331,22 @@ def setup(args, root: Path) -> None:
             backups.mkdir(exist_ok=True)
             backup = backups / f"bin-{time.time_ns()}"
             destination.rename(backup)
+        metadata = root / ".install-pending.json"
         try:
             pending.rename(destination)
             check(root, binaries_only=args.build_only, model=selected_model)
+            write_json(metadata, {
+                **configuration,
+                "installed_at": datetime.now(timezone.utc).isoformat(),
+            })
+            os.replace(metadata, root / "install.json")
         except BaseException:
             if destination.exists():
                 shutil.rmtree(destination)
             if backup:
                 backup.rename(destination)
+            metadata.unlink(missing_ok=True)
             raise
-        write_json(root / "install.json", {
-            **configuration,
-            "installed_at": datetime.now(timezone.utc).isoformat(),
-        })
 
 
 def _validate_execution(session: dict, backend: str) -> None:
