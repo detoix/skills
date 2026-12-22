@@ -5,7 +5,7 @@ set -euo pipefail
 usage() {
   printf '%s\n' \
     'Usage: setup_runtime.sh [--native|--python|--asr]' \
-    '  --native  Install the Vulkan narration adapter dependencies (default).' \
+    '  --native  Install the native narration adapter dependencies (default).' \
     '  --python  Also install Python VoxCPM2 and its PyTorch backend.' \
     '  --asr     Also install the optional Whisper-based transcript tools.'
 }

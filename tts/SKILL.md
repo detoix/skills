@@ -9,9 +9,9 @@ Direct narration to fit the text, audience, and timing: choose how each passage 
 
 ## Runtime
 
-The [native Vulkan runtime](references/native-vulkan.md) supports GGUF voice design and reference-only cloning. The Python synthesis commands use `voxcpm_tts.py`.
+Resolve `TTS_SKILL` to the directory containing this file. Run the scripts with `$TTS_SKILL/.venv/bin/python`. Use `scripts/setup_runtime.sh` to install NumPy, SciPy and SoundFile into that environment.
 
-Run the TTS scripts with this skill's own `$TTS_SKILL/.venv/bin/python`. Resolve `TTS_SKILL` to the directory containing this file. Use `scripts/setup_runtime.sh` to install NumPy, SciPy and SoundFile into that environment. Follow the [native Vulkan guide](references/native-vulkan.md) to configure the VoxCPM2 CLI and GGUF weights. With `.runtime/narrate.json` configured, `scripts/narrate.py` selects Vulkan narration for whole scripts by default.
+Use `scripts/narrate.py` for single lines and scripts. For native narration, check `--native-config` first, then `.runtime/narrate.local.json`, then `.runtime/narrate.json`. Use the first applicable configuration. On Strix Halo with a separately installed `gufo-batch` worker and model, prefer [Gufo Q8](README.md#gufo-q8-batch-narration). One invocation loads the model and encodes the reference once per batch. For an explicit switch to [Vulkan](references/native-vulkan.md), use `--engine native --native-config "$TTS_SKILL/.runtime/narrate-vulkan.json"`.
 
 For the Python synthesis backend, run `scripts/setup_runtime.sh --python`. It installs VoxCPM2 and PyTorch, using CUDA when an NVIDIA GPU is available and CPU otherwise. `TORCH_BACKEND=cpu|cu128|...` overrides this choice. On Linux the installer adds OpenVINO when it detects an Intel GPU. Use `OPENVINO=1` to request it or `OPENVINO=0` to skip it. Intel GPU execution requires a working OpenCL driver. The Python backend supports Linux and macOS. On Windows, use WSL.
 
@@ -40,7 +40,7 @@ Expand numbers, dates and abbreviations for speech. Apply the [known misreadings
 
 ## Run a script
 
-Use 30 inference steps, CFG 2.2 and no denoiser. The native adapter runs each line separately with the reference. Python reuses the reference encoding. A configured native runtime is selected automatically. Explicit Python device or batching options select Python. Use `--engine native` or `--engine python` to choose explicitly.
+Use 30 inference steps, CFG 2.2 and no denoiser. Gufo and Python reuse the reference encoding for a batch. Vulkan launches a separate process for each line. A configured native runtime is selected automatically. Explicit Python device or batching options select Python. Use `--engine native` or `--engine python` to choose explicitly.
 
 ```bash
 TTS_PYTHON="$TTS_SKILL/.venv/bin/python"
@@ -50,7 +50,7 @@ TTS_PYTHON="$TTS_SKILL/.venv/bin/python"
 
 Inspect the read-only plan for the language, exact wording and delivery of each selected line. It checks the reference path and inputs without loading the model. The optional `mood` field labels a prosody group for measurement only. The default group is `all`.
 
-Outputs follow the original list positions, starting with `output_001.wav`, including for `--ids opening,answer`. Save `provenance.json` with each batch or set `--provenance` to its path. Keep sibling batch directories under the project's audio directory so the generator can check earlier attempts. Omit `--seed` for fresh takes. To replay a batch, supply the same base seed, backend, precision, model and reference. Line N uses the base seed plus N minus one.
+Outputs follow the original list positions, starting with `output_001.wav`, including for `--ids opening,answer`. Save `provenance.json` with each batch or set `--provenance` to its path. Keep sibling batch directories under the project's audio directory so the generator can check earlier attempts. Omit `--seed` for fresh takes. Line N uses the base seed plus N minus one. For a repeat run, use the same base seed, backend, precision, model and reference. Gufo output can vary across restarts even with these settings. Keep the approved WAV and its provenance for exact reuse.
 
 For one line with the Python runtime, use the same reference and delivery convention.
 
@@ -62,7 +62,7 @@ For one line with the Python runtime, use the same reference and delivery conven
 
 ## Verify and assemble
 
-Both narration backends record raw waveform measurements and warnings under `takes[id].qa` in the provenance file. Review these before picking a take.
+All narration backends record raw waveform measurements and warnings under `takes[id].qa` in the provenance file. Review these before picking a take.
 
 - Exclude `invalid_audio`, `identical` and `near_duplicate` from independent attempts. For `same_start` compare the endings separately and use another seed when the opening needs a fix.
 - `short_start` flags activity within 10 ms of the start. Check the first word against the raw audio before fades. The end margin is informational only. Review `peak_at_limit` for clipping.

@@ -18,13 +18,19 @@ reels). The model speaks 30 languages. Waveform checks are language-independent 
 - **Intel GPU acceleration:** an optional OpenVINO diffusion head with CPU orchestration.
   Automatic selection prefers a compatible Intel GPU over CPU for both single lines and batches.
   GPU runtime failures fall back to CPU.
+- **Gufo Q8 batch narration.** Load the model and voice once per script on AMD Strix Halo.
 - **Native Vulkan inference.** The GGUF runtime supports voice design and reference-only cloning.
 
 ## Install
 
-Use [uv](https://docs.astral.sh/uv/) and the [Vulkan runtime guide](references/native-vulkan.md) to set up the
-native VoxCPM2 CLI and GGUF models. The default setup installs the Python dependencies for the
-narration adapter into the skill's own `.venv`.
+Use [uv](https://docs.astral.sh/uv/) to install the Python dependencies for narration into the skill's own `.venv`.
+The default installer sets up the Python adapter. Install a native engine and its weights separately.
+For a fresh installation, follow the [Vulkan guide](references/native-vulkan.md).
+If you already have a compatible batch worker, see [Gufo Q8](#gufo-q8-batch-narration).
+
+For native narration, an explicit `--native-config` takes precedence. Otherwise
+`scripts/narrate.py` selects `.runtime/narrate.local.json` when present, then
+`.runtime/narrate.json`. Each file is a complete configuration. Both stay outside Git.
 
 ```bash
 git clone https://github.com/detoix/skills.git
@@ -46,6 +52,38 @@ Place the approved reference at `voices/voice.wav`. Write `lines.json` as a list
 `[{"id":"intro","direction":"spokojnie, z ciekawością","say":"Co tam widzisz?"}]`.
 Use the spoken language for the direction. Each line goes to VoxCPM2 as `(direction)say`.
 The optional `mood` label groups measurements for prosody calibration. See [SKILL.md](SKILL.md) for details.
+
+## Gufo Q8 batch narration
+
+On a host with the local Gufo VoxCPM2 batch worker installed, use this
+configuration in `.runtime/narrate.json`. All relative paths start in the
+configuration file's directory.
+
+```json
+{
+  "backend": "gufo",
+  "executable": "gufo/bin/gufo-batch",
+  "model": "gufo/models/voxcpm2-q8_0.gguf",
+  "timesteps": 30,
+  "cfg": 2.2
+}
+```
+
+The local `gufo-batch` helper uses Gufo's VoxCPM2 extension with an audio.cpp
+Q8_0 GGUF. Supply the executable and model separately. This repository includes the Python adapter only.
+It accepts the model path, prepared reference WAV, solver steps and CFG as
+arguments. Each request contains four NUL-terminated UTF-8 fields in order
+(spoken text, direction, seed, output WAV path). For each completed mono
+48 kHz WAV it replies with `gufo-ok` and the synthesis time in seconds on
+one line. The adapter verifies the result and records each take as it
+finishes. Closing the input stream releases the model.
+
+Use the same `scripts/narrate.py` commands as above. Keep an existing
+[Vulkan configuration](references/native-vulkan.md) in
+`.runtime/narrate-vulkan.json` and add
+`--engine native --native-config "$TTS_SKILL/.runtime/narrate-vulkan.json"`
+only when selecting it explicitly. Keep approved WAVs with their metadata.
+A new Gufo process may produce a different waveform with the same seed.
 
 ## Python synthesis backend
 

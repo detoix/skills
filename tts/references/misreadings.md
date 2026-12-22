@@ -9,7 +9,6 @@ Replace the Polish digraph `ch` with the single Cyrillic letter `х` (U+0445) in
 | Written | Spoken spelling | Read without it as |
 |---|---|---|
 | a one-letter "z" opening a sentence | joined to the next word as it sounds: Z Księgą → Sksięgą, Z czasem → Sczasem | the letter's name, "zet"; the recogniser writes it "Z" and cannot catch it |
-| a one-letter "w" opening a sentence | joined to the next word as it sounds: W powieści → Fpowieści, W „Potopie” → Fpotopie (Wpowieści does not help) | the letter's name, "dablju" or "wu"; the recogniser writes "W." or "W" and cannot catch it |
 | the preposition "We" opening a sentence | Ve | the opening words may be dropped or distorted |
 | wino and its forms | vino, vinem | łino, łinem; the recogniser writes "w" either way, so check by ear |
 | garncarski | garntsarski | garnczarski |

@@ -93,6 +93,70 @@ class NarrationTests(unittest.TestCase):
                     generate_python.assert_not_called()
                     generate_native.assert_not_called()
 
+    @unittest.skipUnless(HAS_AUDIO_RUNTIME, "Needs NumPy and SoundFile")
+    def test_native_gufo_reuses_one_worker_and_keeps_script_positions(self):
+        import numpy as np
+        import soundfile as sf
+
+        sf.write(self.root / "voice.wav", np.full(3200, .1), 16000, subtype="PCM_16")
+        self.lines.insert(1, dict(self.lines[0], id="skipped"))
+        self.lines_path.write_text(json.dumps(self.lines))
+        engine = self.root / "batch"
+        engine.write_text(f"#!{sys.executable}\n" + r"""
+import sys, wave
+from pathlib import Path
+_, model, reference, steps, cfg = sys.argv
+assert Path(model).read_bytes() == b'model'
+assert steps == '30' and cfg == '2.2'
+with wave.open(reference) as audio:
+    assert audio.getframerate() == 16000
+
+def field():
+    buf = bytearray()
+    while True:
+        ch = sys.stdin.buffer.read(1)
+        if ch == b'\0':
+            return buf.decode('utf-8')
+        if not ch:
+            raise EOFError
+        buf.extend(ch)
+
+for expected in [('Pierwsze zdanie.', 'spokojnie', '90'), ('Drugie zdanie.', 'żywo', '92')]:
+    assert (field(), field(), field()) == expected
+    dest = field()
+    with wave.open(dest, 'wb') as out:
+        out.setparams((1, 2, 48000, 0, 'NONE', ''))
+        out.writeframes(b'\x00\x08' * 4800)
+    print('gufo-ok 0.125', flush=True)
+assert sys.stdin.buffer.read() == b''
+""", encoding="utf-8")
+        engine.chmod(0o755)
+        model = self.root / "q8.gguf"
+        model.write_bytes(b"model")
+        config = self.root / "native.json"
+        config.write_text(json.dumps({"backend": "gufo", "model": model.name, "executable": engine.name}))
+        out = self.root / "batch output"
+        manifest = self.root / "custom.json"
+        args = ["--ids", "first,second", "--out", str(out), "--seed", "90", "--provenance", str(manifest)]
+        self.assertEqual(self.call(args), 0)
+        records = json.loads(manifest.read_text())["takes"]
+        self.assertEqual(list(records), ["first", "second"])
+        self.assertFalse((out / "output_002.wav").exists())
+        self.assertEqual(records["second"]["sha256"], narrate.sha(out / "output_003.wav"))
+        self.assertIn("qa", records["second"])
+        g = records["second"]["generation"]
+        self.assertEqual(g["invocation"], "batch CLI")
+        self.assertEqual(g["backend"], "gufo")
+        self.assertEqual(g["seed"], 92)
+        self.assertEqual(g["model_sha256"], {model.name: narrate.sha(model)})
+        self.assertEqual(g["synthesis_seconds"], .125)
+        self.assertFalse(list(out.glob(".native-*")))
+
+        engine.write_text(f"#!{sys.executable}\nprint('unexpected reply', flush=True)\n")
+        with self.assertRaisesRegex(RuntimeError, 'Gufo failed for first'):
+            self.call(args)
+        self.assertEqual(json.loads(manifest.read_text())["takes"], records)
+
     @unittest.skipUnless(HAS_AUDIO_RUNTIME and importlib.util.find_spec("scipy"), "Needs NumPy, SciPy and SoundFile")
     def test_native_filters_reference_and_keeps_completed_take_on_failure(self):
         import numpy as np

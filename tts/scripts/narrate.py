@@ -137,6 +137,11 @@ def generate(a, voice, lines, index):
             prov_path.write_text(json.dumps(prov, ensure_ascii=False, indent=1), encoding="utf-8")
 
 
+def default_native_config(runtime: Path) -> Path:
+    local = runtime / "narrate.local.json"
+    return local if local.is_file() else runtime / "narrate.json"
+
+
 def main(argv=None):
     ap = argparse.ArgumentParser(description="Narrate a script from a voice library.")
     ap.add_argument("--library", required=True)
@@ -152,7 +157,7 @@ def main(argv=None):
     ap.add_argument("--rows", type=int)
     ap.add_argument("--no-compile", action="store_true")
     ap.add_argument("--engine", choices=("python", "native"), default=None)
-    ap.add_argument("--native-config", type=Path, default=Path(__file__).resolve().parent.parent / ".runtime/narrate.json")
+    ap.add_argument("--native-config", type=Path, default=default_native_config(Path(__file__).resolve().parent.parent / ".runtime"))
     a = ap.parse_args(argv)
     python_options = a.no_compile or any(value is not None for value in (
         a.device, a.openvino_device, a.openvino_cache_dir, a.rows,
