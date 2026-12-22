@@ -1,4 +1,4 @@
 interface:
   display_name: "YouTube"
-  short_description: "Analyze YouTube and publish approved comments."
-  default_prompt: "Use $youtube to analyze my channel or publish an approved comment using saved OAuth access."
+  short_description: "Review schedules, comments and channel metrics"
+  default_prompt: "Use $youtube to check the selected channel’s queue, public comments and performance."
