@@ -1,0 +1,295 @@
+diff --git i/model_specs/ace_music.json w/model_specs/ace_music.json
+index f464016..cfa8d0c 100644
+--- i/model_specs/ace_music.json
++++ w/model_specs/ace_music.json
+@@ -46,6 +46,58 @@
+         "default": false,
+         "required": false
+       },
++      {
++        "name": "score",
++        "type": "string",
++        "description": "ABC score to follow, with a K: header. Its tempo, key and metre go into the plan.",
++        "required": false
++      },
++      {
++        "name": "plan_caption",
++        "type": "string",
++        "description": "Description that replaces the one the model writes in its plan.",
++        "required": false
++      },
++      {
++        "name": "bpm",
++        "type": "float",
++        "description": "Tempo written into the plan, in quarter notes per minute.",
++        "min": 20,
++        "max": 300,
++        "required": false
++      },
++      {
++        "name": "keyscale",
++        "type": "string",
++        "description": "Key written into the plan, such as D minor or B♭ major.",
++        "required": false
++      },
++      {
++        "name": "timesignature",
++        "type": "int",
++        "description": "Beats per bar written into the plan.",
++        "min": 1,
++        "max": 12,
++        "required": false
++      },
++      {
++        "name": "music_temperature",
++        "type": "float",
++        "description": "Sampling temperature of the music tokens. Lower values repeat more.",
++        "min": 0.05,
++        "max": 2,
++        "default": 1,
++        "required": false
++      },
++      {
++        "name": "music_penalty",
++        "type": "float",
++        "description": "Penalty on music tokens heard in the last two seconds. 1 allows held and repeated sounds.",
++        "min": 1,
++        "max": 2,
++        "default": 1.2,
++        "required": false
++      },
+       {
+         "name": "seed",
+         "type": "int",
+diff --git i/src/models/ace_music/session.cpp w/src/models/ace_music/session.cpp
+index 19211b4..f7430b5 100644
+--- i/src/models/ace_music/session.cpp
++++ w/src/models/ace_music/session.cpp
+@@ -13,10 +13,13 @@
+ #include "engine/framework/text/utf8.h"
+ 
+ #include <algorithm>
++#include <array>
+ #include <chrono>
+ #include <cmath>
+ #include <functional>
++#include <iomanip>
+ #include <limits>
++#include <map>
+ #include <random>
+ #include <regex>
+ #include <sstream>
+@@ -26,6 +29,84 @@ namespace {
+ 
+ constexpr const char * kFamily = "ace_music";
+ 
++// The keys of a plan in the order the model was trained to write them.
++constexpr std::array<const char *, 6> kPlanFields{"bpm", "caption", "duration", "keyscale", "language", "timesignature"};
++
++// Options arrive as floats. More than seven digits would write 53.299999 for 53.3.
++std::string plan_number(double value) {
++    std::ostringstream text;
++    text << std::setprecision(7) << value;
++    return text.str();
++}
++
++size_t plan_line(const std::string & plan, const std::string & key) {
++    const auto at = plan.find("\n" + key + ":");
++    return at == std::string::npos ? at : at + 1;
++}
++
++// Where a field stands in the plan. A field the model left out is an empty span at its place in the order.
++std::pair<size_t, size_t> plan_span(const std::string & plan, const std::string & key) {
++    const auto own = plan_line(plan, key);
++    auto end = plan.find("</think>");
++    for (auto next = std::find(kPlanFields.begin(), kPlanFields.end(), key) + 1; next != kPlanFields.end(); ++next) {
++        const auto at = plan_line(plan, *next);
++        if (at != std::string::npos && (own == std::string::npos || at > own)) {
++            end = at;
++            break;
++        }
++    }
++    return {own == std::string::npos ? end : own, end};
++}
++
++// The caption as PyYAML writes it: quoted only when YAML would misread it, wrapped at the first space past column 80.
++std::string plan_caption_line(const std::string & caption) {
++    const bool quoted = std::string("#,[]{}&*!|>'\"%@`").find(caption.front()) != std::string::npos ||
++                        caption.find(": ") != std::string::npos || caption.find(" #") != std::string::npos ||
++                        caption.rfind("- ", 0) == 0 || caption.rfind("? ", 0) == 0 || caption.back() == ':';
++    std::string line = quoted ? "caption: '" : "caption: ";
++    size_t column = line.size();
++    for (const char c : caption) {
++        if (c == ' ' && column > 80) {
++            line += "\n  ";
++            column = 2;
++            continue;
++        }
++        line += c;
++        if (quoted && c == '\'')
++            line += c;
++        column += (static_cast<unsigned char>(c) & 0xC0) != 0x80;
++    }
++    return line + (quoted ? "'\n" : "\n");
++}
++
++// Tempo, key and metre of a supplied score, spelled as in a plan.
++std::map<std::string, std::string> score_fields(const std::string & score) {
++    static const std::regex key(R"(K:\s*([A-G])([#b]?)\s*(m|min|minor|maj|major)?\s*)");
++    static const std::regex metre(R"(M:\s*(\d+)/\d+\s*)");
++    static const std::regex tempo(R"(Q:\s*(?:(\d+)/(\d+)\s*=\s*)?(\d+(?:\.\d+)?)\s*)");
++    std::map<std::string, std::string> fields;
++    std::istringstream lines(score);
++    std::smatch match;
++    for (std::string line; std::getline(lines, line);) {
++        if (std::regex_match(line, match, key)) {
++            const auto mode = match[3].str();
++            fields["keyscale"] = match[1].str() + (match[2] == "b" ? "♭" : match[2].str()) +
++                                 (mode == "m" || mode.rfind("mi", 0) == 0 ? " minor" : " major");
++        } else if (std::regex_match(line, match, metre)) {
++            fields["timesignature"] = match[1];
++        } else if (std::regex_match(line, match, tempo)) {
++            const auto note = match[1].matched ? 4.0 * std::stod(match[1]) / std::stod(match[2]) : 1.0;
++            fields["bpm"] = plan_number(std::round(std::stod(match[3]) * note * 10) / 10);
++        }
++    }
++    return fields;
++}
++
++struct MusicSampling {
++    float temperature = 1.0F;
++    float penalty = 1.2F;
++};
++
+ class Session final : public runtime::RuntimeSessionBase, public runtime::IOfflineVoiceTaskSession,
+                       public runtime::StreamingTtsSessionBase {
+     runtime::TaskSpec task_;
+@@ -49,7 +130,7 @@ class Session final : public runtime::RuntimeSessionBase, public runtime::IOffli
+     }
+ 
+     std::vector<int32_t> sample_stage(const std::string & prefix, const std::string & stage,
+-                                     uint64_t seed, int64_t depth, int64_t maximum,
++                                     uint64_t seed, int64_t depth, int64_t maximum, const MusicSampling & music = {},
+                                      const std::function<void(int32_t, bool)> & consume = {}) {
+         auto ids = assets_->lm_tokenizer->encode(prefix, true);
+         if (static_cast<int64_t>(ids.size()) + maximum > 24576)
+@@ -60,10 +141,10 @@ class Session final : public runtime::RuntimeSessionBase, public runtime::IOffli
+         std::vector<int32_t> generated;
+         std::mt19937 random(static_cast<uint32_t>(seed));
+         sampling::HfSamplingOptions options;
+-        options.temperature = stage == "abc" ? .7F : 1.0F;
++        options.temperature = stage == "music" ? music.temperature : stage == "abc" ? .7F : 1.0F;
+         options.top_k = stage == "music" ? 100 : 30;
+         options.top_p = stage == "music" ? .95F : .9F;
+-        const auto penalty = stage == "music" ? 1.2F : stage == "abc" ? 1.005F : 1.0F;
++        const auto penalty = stage == "music" ? music.penalty : stage == "abc" ? 1.005F : 1.0F;
+         const size_t window = stage == "music" ? 50 : stage == "abc" ? 100 : 0;
+         for (int64_t i = 0; i < maximum; ++i) {
+             if (stage == "music") {
+@@ -208,8 +289,13 @@ private:
+         const auto depth = runtime::parse_int_option(request.options, {"loop_depth"}).value_or(assets_->default_loop_depth);
+         const auto steps = runtime::parse_int_option(request.options, {"num_inference_steps"}).value_or(15);
+         const auto solver = runtime::find_option(request.options, {"sampler_mode"}).value_or("ab3");
+-        const bool score = runtime::parse_bool_option(
++        auto abc = runtime::find_option(request.options, {"score"}).value_or("");
++        abc.erase(abc.find_last_not_of(" \t\r\n") + 1);
++        const bool score = !abc.empty() || runtime::parse_bool_option(
+             runtime::find_option(request.options, {"generate_score"}).value_or("false"), "generate_score");
++        MusicSampling sampling;
++        sampling.temperature = runtime::parse_finite_float_option(request.options, {"music_temperature"}).value_or(sampling.temperature);
++        sampling.penalty = runtime::parse_finite_float_option(request.options, {"music_penalty"}).value_or(sampling.penalty);
+         if (duration > 600 || duration < .08 || steps < 1)
+             throw runtime::InvalidRequestError("ACE Music duration_sec must be 0.08–600 and num_inference_steps must be positive");
+         auto lyrics = runtime::find_option(request.options, {"lyrics"}).value_or("");
+@@ -221,26 +307,36 @@ private:
+         const auto chat = "<|im_start|>system\n# Instruction\nGenerate audio semantic tokens based on the given conditions:<|im_end|>\n"
+             "<|im_start|>user\n" + user + "\n\n# Reference\nnone\nuse_abc: " + (score ? "true" : "false") +
+             "<|im_end|>\n<|im_start|>assistant\n";
+-        std::string plan;
+         io::ConfigMap metadata;
+-        const auto duration_text = io::json::stringify_number(duration);
+-        for (int attempt = 0; attempt < 5; ++attempt) {
++        // A map sorts these fields into the order of the plan.
++        auto given = score_fields(abc);
++        given["duration"] = plan_number(duration);
++        for (const std::string key : {"bpm", "keyscale", "timesignature"}) {
++            if (const auto value = runtime::find_option(request.options, {key}))
++                given[key] = *value;
++        }
++        std::string plan = given.count("bpm") ? "<think>\nbpm: " + given["bpm"] + "\n" : "";
++        // The model continues from the first given field it wrote differently.
++        for (size_t attempt = 0; attempt <= given.size(); ++attempt) {
+             const auto tokens = sample_stage(chat + plan, "plan", seed, depth, 1024);
+             plan += assets_->lm_tokenizer->decode(tokens);
+             const auto end = plan.find("</think>");
+             if (end == std::string::npos)
+                 throw std::runtime_error("ACE Music language model did not close its plan");
+             plan.resize(end + 8);
+-            const std::regex duration_line(R"((^|\n)duration:[^\n]*)");
+-            std::smatch match;
+-            if (!std::regex_search(plan, match, duration_line) ||
+-                std::regex_replace(match.str(), std::regex(R"(^\s*duration:\s*)"), "") != duration_text) {
+-                size_t cut = match.empty() ? plan.find("</think>") : static_cast<size_t>(match.position());
+-                if (!match.empty() && plan[cut] == '\n')
+-                    ++cut;
+-                plan = plan.substr(0, cut) + "duration: " + duration_text + "\n";
++            const auto changed = std::find_if(given.begin(), given.end(), [&](const auto & item) {
++                const auto line = item.first + ": " + item.second + "\n";
++                const auto at = plan_line(plan, item.first);
++                return at == std::string::npos || plan.compare(at, line.size(), line) != 0;
++            });
++            if (changed != given.end()) {
++                plan = plan.substr(0, plan_span(plan, changed->first).first) + changed->first + ": " + changed->second + "\n";
+                 continue;
+             }
++            if (const auto caption = runtime::find_option(request.options, {"plan_caption"})) {
++                const auto [begin, next] = plan_span(plan, "caption");
++                plan.replace(begin, next - begin, plan_caption_line(*caption));
++            }
+             auto body = plan.substr(0, plan.size() - 8);
+             if (body.rfind("<think>", 0) == 0)
+                 body.erase(0, 7);
+@@ -248,7 +344,8 @@ private:
+             break;
+         }
+         if (metadata.empty())
+-            throw std::runtime_error("ACE Music failed to produce a complete duration-conditioned plan");
++            throw std::runtime_error("ACE Music did not keep the requested plan fields");
++        debug::trace_log_scalar("ace_music.plan", io::json::stringify_string(plan));
+         const auto field = [&](const std::string & key) {
+             const auto found = metadata.find(key);
+             return found == metadata.end() || found->second.empty() || found->second == "unknown" ? "N/A" : found->second;
+@@ -265,12 +362,18 @@ private:
+         const auto lyric = "# Languages\n" + language + "\n\n# Lyric\n" + lyrics + "<|endoftext|>\n";
+         auto prefix = chat + plan;
+         if (score) {
+-            const auto tokens = sample_stage(prefix + "\n<abc>\n", "abc", seed, depth, 8192);
+-            auto abc = assets_->lm_tokenizer->decode(tokens);
+-            const auto end = abc.find("</abc>");
+-            if (end == std::string::npos)
+-                throw std::runtime_error("ACE Music language model did not close its ABC score");
+-            prefix += "\n<abc>\n" + abc.substr(0, end + 6);
++            if (abc.empty()) {
++                const auto tokens = sample_stage(prefix + "\n<abc>\n", "abc", seed, depth, 8192);
++                abc = assets_->lm_tokenizer->decode(tokens);
++                const auto end = abc.find("</abc>");
++                if (end == std::string::npos)
++                    throw std::runtime_error("ACE Music language model did not close its ABC score");
++                abc.resize(end + 6);
++                debug::trace_log_scalar("ace_music.score", io::json::stringify_string(abc));
++            } else {
++                abc += "\n</abc>";
++            }
++            prefix += "\n<abc>\n" + abc;
+         }
+         prefix += "\n\n";
+         const auto maximum = static_cast<int64_t>(std::floor(duration * 25));
+@@ -297,7 +400,7 @@ private:
+                 stream_event_sink()(event);
+             }
+         };
+-        sample_stage(prefix, "music", uint64_t(seed) + 1, depth, maximum, [&](int32_t id, bool final) {
++        sample_stage(prefix, "music", uint64_t(seed) + 1, depth, maximum, sampling, [&](int32_t id, bool final) {
+             if (id >= music_first_ && id <= music_last_)
+                 codes.push_back(id - music_first_);
+             if (final && codes.size() < 2)

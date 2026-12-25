@@ -58,6 +58,18 @@ python3 "$ACE_SKILL/scripts/ace.py" generate \
 
 Read the [runtime reference](references/runtime.md) for GGUF package trade-offs (`q8_0` vs `q4_0` vs `f16`), memory/speed session controls (`mem_saver`, `decoder_tile_frames`, `exec_plan`, weight storage types), HIP Strix Halo optimizations, and equivalent-work benchmarking.
 
+### Beds under a narrator
+
+The model first writes a plan: tempo, key, length and its own description. The music follows that plan rather than the caption. A quiet caption can still get a plan with a soloist, a hypnotic drum groove and an intense climax, and "no melody" in the caption does not stop it. Read the plan in `generation.log` (`ace_music.plan`), correct it and record again:
+
+```bash
+python3 "$ACE_SKILL/scripts/ace.py" generate \
+  --caption "$PLAN" --plan-caption "$PLAN" --bpm 72 --keyscale "D minor" \
+  --duration 96 --seed 1 --backend "$ACE_BACKEND" --out-dir "audio/bed-01"
+```
+
+Start from the plan of a piece that already worked in a film. The same request and seed write the same plan again, so the plan of an older take can be recovered from its `request-input.json`. Keep the ensemble, the harmony and the way the parts move. Replace the lead, the groove and the climax with what the instruments should do instead, such as short phrases with space between them. Leave the notes to the model: a bed written as a few notes repeated in every bar sounds empty. A [score of your own](references/runtime.md#plan-score-and-repetition) is for music whose notes matter.
+
 ## Verify and deliver
 
 Use a fresh take directory. Check `run-info.json` for `complete` and inspect `quality-check.json` before listening. On failure, `failed_stage` identifies generation or inspection. Inspection can also run independently:

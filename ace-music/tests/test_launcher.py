@@ -76,6 +76,14 @@ class LauncherTests(unittest.TestCase):
                 ["--exec-plan", "not-json"],
                 ["--backend", "vulkan", "--decoder-direct-output-conv", "on"],
                 ["--backend", "hip", "--exec-plan", '{"decoder":{"impl":"cudnn"}}'],
+                ["--bpm", "5"],
+                ["--bpm", "nan"],
+                ["--keyscale", "H minor"],
+                ["--timesignature", "0"],
+                ["--music-temperature", "0"],
+                ["--music-penalty", "0.9"],
+                ["--plan-caption", " "],
+                ["--plan-caption", "a" * 2049],
             ):
                 with self.subTest(extra=extra):
                     result = subprocess.run(
@@ -85,6 +93,33 @@ class LauncherTests(unittest.TestCase):
                     )
                     self.assertNotEqual(result.returncode, 0)
                     self.assertFalse(out.exists())
+
+    def test_plan_score_and_repetition_controls_reach_the_native_command(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            base = Path(temporary)
+            score = base / "bed.abc"
+            score.write_bytes(b"X:1\r\nM:4/4\r\nQ:1/4=66\r\nK:Dm\r\nD8A8d16|\r\n")
+            args = ["ace", "generate", "--caption", "slow harp", "--score-file", str(score), "--plan-caption", "Slow  harp,\nstill",
+                    "--bpm", "66", "--keyscale", "Bb minor", "--timesignature", "4", "--music-temperature", "0.7",
+                    "--music-penalty", "1", "--out-dir", str(base / "take"), "--dry-run"]
+            printed = io.StringIO()
+            with patch.object(sys, "argv", args), contextlib.redirect_stdout(printed):
+                ace.main()
+        request = json.loads(printed.getvalue())["request"]
+        self.assertEqual(request["plan_caption"], "Slow harp, still")
+        self.assertEqual(request["keyscale"], "B♭ minor")
+        self.assertEqual(request["score"], "X:1\nM:4/4\nQ:1/4=66\nK:Dm\nD8A8d16|\n")
+        command = ace.build_cli_command(Path("runtime"), "model.gguf", Path("take"), request, {},
+                                        backend="cpu", device=None, threads=4)
+        for option in ("plan_caption=Slow harp, still", "bpm=66", "keyscale=B♭ minor", "timesignature=4",
+                       "music_temperature=0.7", "music_penalty=1", f"score={request['score']}"):
+            self.assertIn(option, command)
+
+    def test_score_needs_a_key_header(self):
+        request = {"caption": "harp", "score": "D8A8d16|"}
+        with patch.object(sys, "argv", ["ace", "generate", "--request", "r.json", "--out-dir", "unused", "--dry-run"]), \
+                patch.object(ace, "read_json", return_value=request), self.assertRaisesRegex(ValueError, "K: header"):
+            ace.main()
 
     def test_dry_run_rejects_bad_model_and_embedded_nul(self):
         args = ["generate", "--caption", "melody", "--dry-run", "--out-dir", "unused"]
@@ -129,6 +164,7 @@ class LauncherTests(unittest.TestCase):
         self.assertIn("--device", cmd_idx)
         self.assertNotIn("--device-name", cmd_idx)
         self.assertNotIn("lyrics=", " ".join(cmd_idx))
+        self.assertFalse([part for part in cmd_idx if part.split("=")[0] in ace.CONTROL_KEYS])
         self.assertIn("duration_sec=30", cmd_idx)
         self.assertIn('exec_plan={"decoder":{"impl":"ggml"}}', cmd_idx)
         self.assertIn("mem_saver=true", cmd_idx)

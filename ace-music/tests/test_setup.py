@@ -46,6 +46,7 @@ class SetupTests(unittest.TestCase):
             "cudnn_conv2d": False,
             "model_set": "custom",
             "models": ace.FAMILY,
+            "runtime_patches": ace.patch_fingerprints(),
         } if matching else {"fixture": "original installation"}
         ace.write_json(self.root / "install.json", configuration)
         return (self.root / "install.json").read_bytes()
@@ -70,6 +71,25 @@ class SetupTests(unittest.TestCase):
             stack.enter_context(patch.object(ace.subprocess, "run", return_value=SimpleNamespace(returncode=0)))
             checked = stack.enter_context(patch.object(ace, "check", side_effect=check_error))
             yield checked
+
+    def test_changed_patch_needs_a_build(self):
+        self.existing_installation()
+        with patch.object(ace, "patch_fingerprints", return_value={"plan-controls.patch": "changed"}), \
+                patch.object(ace.shutil, "which", return_value=None):
+            with self.assertRaisesRegex(ValueError, "Missing native tools"):
+                ace.setup(self.args(build_only=True), self.root)
+
+    def test_patches_apply_once_and_reject_a_different_checkout(self):
+        for codes, applied, error in (((0,), 1, None), ((1, 0), 0, None), ((1, 1), 0, ValueError)):
+            results = [SimpleNamespace(returncode=code) for code in codes]
+            with self.subTest(codes=codes), patch.object(ace.subprocess, "run", side_effect=results), \
+                    patch.object(ace, "run") as run:
+                if error:
+                    with self.assertRaisesRegex(error, "does not match"):
+                        ace.apply_patches(self.root)
+                else:
+                    ace.apply_patches(self.root)
+                self.assertEqual(run.call_count, applied)
 
     def test_full_setup_checks_dependencies_before_promoting_build_only_installation(self):
         metadata = self.existing_installation()

@@ -90,7 +90,12 @@ Native request JSON fields accepted by `ace.py generate --request`:
 | `num_inference_steps` | `15` | Diffusion solver intervals (`>= 1`). Fewer steps are faster; verify audible trade-off. |
 | `sampler_mode` | `"ab3"` | Diffusion solver: `"ab3"` (default) or `"euler"`. |
 | `loop_depth` | `2` | Recurrence passes through the looped LM core (`1`, `2`, or `3`). Lower is faster; higher adds LM depth. |
-| `generate_score` | `false` | Generate an intermediate `<abc>...</abc>` score before music tokens. |
+| `generate_score` | `false` | Generate an intermediate `<abc>...</abc>` score before music tokens. The log keeps it as `ace_music.score`. |
+| `score` | | ABC score to follow, or `--score-file`. Its tempo, key and metre go into the plan. |
+| `plan_caption` | | Description that replaces the one the model writes in its plan, up to 2,048 characters. |
+| `bpm`, `keyscale`, `timesignature` | | Tempo, key (`D minor`, `Bb major`) and beats per bar written into the plan. |
+| `music_temperature` | `1.0` | Variety of the music tokens, `0.05`–`2`. Lower values repeat more, and much below `0.85` a take can get stuck on one sound. |
+| `music_penalty` | `1.2` | Penalty on sounds heard in the last two seconds, `1`–`2`. `1` lets them be held and repeated. |
 | `seed` | `42` | Sampling seed (`0`–`4294967295`). |
 | `mode` | `"offline"` | `"offline"` or `"streaming"` (both write the final WAV to `--out`; streaming renders windows incrementally). |
 | `out_format` | `"pcm24"` | WAV sample format: `"pcm24"` (default), `"pcm16"`, or `"float32"`. |
@@ -131,6 +136,30 @@ Example request JSON:
   }
 }
 ```
+
+## Plan, score and repetition
+
+Before any music the language model writes a plan with the fields `bpm`, `caption`, `duration`, `keyscale`, `language` and `timesignature`. The music tokens and the diffusion transformer follow the plan rather than the caption. Fields set in the request are written into the plan and the model continues from there. The finished plan is logged as `ace_music.plan`.
+
+A score uses the layout the model writes itself: a `Vocal` voice that carries the chord names over rests in an instrumental, and an `Ins` voice with the notes, in alternating blocks of up to four bars.
+
+```abc
+X:1
+T:
+M:4/4
+L:1/32
+Q:1/4=66
+V: Vocal clef=treble name="Vocal Melody" snm="Vocal"
+V: Ins clef=treble name="Ins Melody" snm="Inst."
+K:Dm
+% intro
+V: Vocal
+"Dm"z32|"Dm"z32|"Gm"z32|"Dm"z32|
+V: Ins
+D8A8d16|D8A8d16|D8G8d16|D8A8d16|
+```
+
+Ask for a duration that fits the written bars. These controls match the [upstream program](https://github.com/ACE-Music/ACE-Music-V1-Flash/blob/main/docs/PROMPTING.md). `setup` adds them to the pinned engine with [plan-controls.patch](../assets/plan-controls.patch) and rebuilds it when the patch changes.
 
 ## Measure equivalent work
 

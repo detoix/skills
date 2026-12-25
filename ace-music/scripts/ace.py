@@ -23,9 +23,11 @@ SKILL = Path(__file__).resolve().parent.parent
 ENGINE_REPO = "https://github.com/0xShug0/audio.cpp.git"
 ENGINE_REV = "1692050aba69c346a5a63dc021e6c73566fccabc"
 INSTALLER_VERSION = 1
+PATCHES = ("plan-controls.patch",)
 FAMILY = "ace_music"
 TASK = "gen"
 PROMPT_MAX_CODEPOINTS = 4096
+PLAN_CAPTION_MAX_CODEPOINTS = 2048
 MAX_SEED = 4294967295
 WEIGHT_TYPES = ("native", "f32", "f16", "bf16", "q8_0")
 VAE_WEIGHT_TYPES = ("native", "f16", "f32")
@@ -34,9 +36,11 @@ MODES = ("offline", "streaming")
 OUT_FORMATS = ("pcm24", "pcm16", "float32")
 BUILD_BACKENDS = ("cpu", "vulkan", "cuda", "hip", "metal")
 RUN_BACKENDS = ("cpu", "vulkan", "cuda", "hip", "metal", "best")
+# Passed on only when the request sets them.
+CONTROL_KEYS = ("score", "plan_caption", "bpm", "keyscale", "timesignature", "music_temperature", "music_penalty")
 REQUEST_KEYS = frozenset({
     "caption", "lyrics", "duration_sec", "language", "num_inference_steps",
-    "sampler_mode", "loop_depth", "generate_score", "seed", "mode", "out_format", "session",
+    "sampler_mode", "loop_depth", "generate_score", "seed", "mode", "out_format", "session", *CONTROL_KEYS,
 })
 SESSION_KEYS = frozenset({
     "llm_weight_type", "dit_weight_type", "text_encoder_weight_type", "vae_weight_type",
@@ -55,6 +59,25 @@ def write_json(path: str | Path, data) -> None:
 def run(command, **kwargs):
     print("Running:", " ".join(map(str, command)), flush=True)
     return subprocess.run(list(map(str, command)), check=True, **kwargs)
+
+
+def patch_fingerprints() -> dict:
+    return {name: hashlib.sha256((SKILL / "assets" / name).read_bytes()).hexdigest() for name in PATCHES}
+
+
+def installed_patches(root: Path) -> dict:
+    metadata = root / "install.json"
+    return read_json(metadata).get("runtime_patches", {}) if metadata.is_file() else {}
+
+
+def apply_patches(engine: Path) -> None:
+    for name in PATCHES:
+        patch = SKILL / "assets" / name
+        apply = ["git", "-C", str(engine), "apply"]
+        if subprocess.run([*apply, "--check", str(patch)], capture_output=True).returncode == 0:
+            run([*apply, patch])
+        elif subprocess.run([*apply, "--reverse", "--check", str(patch)], capture_output=True).returncode:
+            raise ValueError(f"Bundled patch {name} does not match this checkout; preserve it and inspect its diff.")
 
 
 def format_duration(value: float) -> str:
@@ -237,6 +260,7 @@ def setup(args, root: Path) -> None:
         "cudnn_conv2d": bool(args.cudnn_conv2d),
         "model_set": "custom",
         "models": FAMILY,
+        "runtime_patches": patch_fingerprints(),
     }
     installed = read_json(root / "install.json") if (root / "install.json").is_file() else {}
     reuse = (
@@ -276,6 +300,7 @@ def setup(args, root: Path) -> None:
         revision = subprocess.check_output(["git", "-C", str(engine), "rev-parse", "HEAD"], text=True).strip()
         if revision != ENGINE_REV:
             raise ValueError("Existing engine has a different revision. Use a new --runtime directory to preserve it.")
+        apply_patches(engine)
         selected_model = getattr(args, "model", None)
         if not args.build_only:
             selected_model = ensure_models(root, model=selected_model)["name"]
@@ -427,6 +452,30 @@ def _validate_session_options(raw_session: dict, backend: str) -> dict:
     return session
 
 
+def _validate_controls(request: dict) -> None:
+    for key in ("score", "plan_caption", "keyscale"):
+        if key in request and (not isinstance(request[key], str) or not request[key].strip() or "\0" in request[key]):
+            raise ValueError(f"{key} must be nonempty text.")
+    if "score" in request and not re.search(r"^K:\s*[A-G]", request["score"], re.MULTILINE):
+        raise ValueError("score must be ABC notation with a K: header.")
+    if "plan_caption" in request:
+        request["plan_caption"] = " ".join(request["plan_caption"].split())
+        if len(request["plan_caption"]) > PLAN_CAPTION_MAX_CODEPOINTS:
+            raise ValueError(f"plan_caption must fit {PLAN_CAPTION_MAX_CODEPOINTS} characters.")
+    if "keyscale" in request:
+        match = re.fullmatch(r"([A-G])([#b♯♭]?) (major|minor)", request["keyscale"].strip())
+        if not match:
+            raise ValueError("keyscale must name a key such as D minor, F# minor or Bb major.")
+        request["keyscale"] = f"{match[1]}{ {'b': '♭', '♯': '#'}.get(match[2], match[2]) } {match[3]}"
+    for key, low, high in (("bpm", 20, 300), ("music_temperature", 0.05, 2), ("music_penalty", 1, 2)):
+        value = request.get(key, low)
+        if isinstance(value, bool) or not isinstance(value, (int, float)) or not low <= value <= high:
+            raise ValueError(f"{key} must be a number between {low} and {high}.")
+    metre = request.get("timesignature", 4)
+    if isinstance(metre, bool) or not isinstance(metre, int) or not 1 <= metre <= 12:
+        raise ValueError("timesignature must be the number of beats in a bar, 1 to 12.")
+
+
 def request_data(args) -> tuple[dict, dict]:
     if args.request:
         loaded = read_json(args.request)
@@ -466,6 +515,12 @@ def request_data(args) -> tuple[dict, dict]:
         request["mode"] = args.mode
     if args.out_format is not None:
         request["out_format"] = args.out_format
+    if args.score_file is not None:
+        request["score"] = args.score_file.read_text(encoding="utf-8-sig").replace("\r\n", "\n")
+    for key in CONTROL_KEYS[1:]:
+        if getattr(args, key) is not None:
+            request[key] = getattr(args, key)
+    _validate_controls(request)
 
     caption = request.get("caption")
     if not isinstance(caption, str) or not caption.strip():
@@ -563,6 +618,10 @@ def build_cli_command(root: Path, model_name: str, out: Path, request: dict, ses
         "--request-option", f"loop_depth={request['loop_depth']}",
         "--request-option", f"generate_score={'true' if request['generate_score'] else 'false'}",
     ]
+    for key in CONTROL_KEYS:
+        if key in request:
+            value = request[key]
+            command += ["--request-option", f"{key}={value if isinstance(value, str) else format(value, 'g')}"]
     for key in sorted(session):
         value = session[key]
         if isinstance(value, bool):
@@ -654,6 +713,7 @@ def generate(args, root: Path) -> None:
                 "request": request,
                 "session": session,
                 "engine_revision": ENGINE_REV,
+                "runtime_patches": installed_patches(root),
                 "model_revision": model_manifest()["revision"],
                 "listening_review": "not performed",
             })
@@ -698,6 +758,13 @@ def main() -> None:
     gen.add_argument("--sampler", choices=SAMPLERS)
     gen.add_argument("--loop-depth", type=int, choices=(1, 2, 3))
     gen.add_argument("--generate-score", choices=("on", "off"))
+    gen.add_argument("--score-file", type=Path, help="Follow this ABC score instead of a composed one")
+    gen.add_argument("--plan-caption", help="Replace the description the model writes in its plan")
+    gen.add_argument("--bpm", type=float, help="Write this tempo into the plan")
+    gen.add_argument("--keyscale", help="Write this key into the plan, for example 'D minor'")
+    gen.add_argument("--timesignature", type=int, help="Write these beats per bar into the plan")
+    gen.add_argument("--music-temperature", type=float, help="Below 1 the music varies less")
+    gen.add_argument("--music-penalty", type=float, help="Below 1.2 sounds may be held and repeated")
     gen.add_argument("--seed", type=int)
     gen.add_argument("--mode", choices=MODES)
     gen.add_argument("--out-format", choices=OUT_FORMATS)
