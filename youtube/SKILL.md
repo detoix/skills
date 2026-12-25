@@ -21,7 +21,7 @@ With permission run `python scripts/youtube_renew.py --channel-id CHANNEL_ID` us
 
 ## Publish
 
-Use [one private manifest per video](references/publishing.md) and `python scripts/youtube_publish.py MANIFEST --check`. Show the channel, video or target ID, metadata, thumbnail, captions, audience, AI disclosure and exact time for approval. Apply only the approved version with `--apply DIGEST`. Keep the confirmation with the project. Verify the queue separately from public visibility. End screens and related videos require Studio.
+Use [one private manifest per video](references/publishing.md) and `python scripts/youtube_publish.py MANIFEST --check`. Show the channel, video or target ID, metadata, thumbnail, captions, audience, AI disclosure and exact time for approval. Apply only the approved version with `--apply DIGEST`. Keep the confirmation with the project. Verify the queue separately from public visibility. End screens and related videos require Studio. Comments and related links need an unlisted or public video. `--unlist DIGEST` holds a scheduled one open for them, `--apply DIGEST` restores its schedule.
 
 ## Comments
 

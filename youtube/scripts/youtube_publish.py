@@ -2,7 +2,7 @@
 """Check or apply one approved private upload or a targeted edit to an owned video."""
 import argparse
 from contextlib import contextmanager, nullcontext
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 import hashlib
 from http.client import HTTPException
 import json
@@ -129,10 +129,12 @@ def video(get, channel, vid):
     return rows[0]
 
 
-def guard(row, plan):
+def guard(row, plan, unlisted=False):
+    """Accept an unlisted video only while this tool holds it open."""
     status = row["status"]
     if "video" in plan or "publishAt" in plan:
-        require(status["privacyStatus"] == "private", "Scheduling and upload completion require a private video.")
+        require(status["privacyStatus"] == "private" or (unlisted and status["privacyStatus"] == "unlisted"),
+                "Scheduling and upload completion require a private video.")
         if status.get("publishAt"):
             require("publishAt" in plan and instant(status["publishAt"]) == instant(plan["publishAt"]),
                     "Video already has another publication time.")
@@ -203,6 +205,8 @@ def update_parts(api, row, plan):
         if changes:
             body[name] = {k: v for k, v in row[name].items() if k in keys}
             body[name].update(changes)
+    if "status" in body and body["status"]["privacyStatus"] != "private":
+        body["status"].pop("publishAt", None)
     # A default-language localization can otherwise keep showing an old title.
     if "snippet" in body:
         snippet = body["snippet"]
@@ -228,7 +232,7 @@ def run(prepared, mode, home, token):
         state.update(fields)
         save_credentials(receipt, json.dumps(state, indent=2, ensure_ascii=False))
 
-    with exclusive(directory) if mode == "apply" else nullcontext():
+    with exclusive(directory) if mode in ("apply", "unlist") else nullcontext():
         account = owned_channel(api, channel)
         state = json.loads(receipt.read_text(encoding="utf-8")) if receipt.is_file() else {}
         vid = plan.get("videoId") or state.get("videoId")
@@ -248,7 +252,7 @@ def run(prepared, mode, home, token):
                 if when and slot and item["id"] != vid and instant(slot) == instant(when):
                     raise YouTubeError(f"Publication slot already used by {item['id']}.")
         if not vid:
-            require(mode != "verify", "No recorded upload to verify.")
+            require(mode in ("check", "apply"), "No recorded upload for this plan.")
             if mode == "check":
                 return dict(report, action="resume" if session.exists() else "upload privately")
             vid = upload(token, files["video"], plan, digest, session)
@@ -264,16 +268,19 @@ def run(prepared, mode, home, token):
         def read():
             return video(api, channel, vid)
 
+        def ready(row):
+            return guard(row, plan, mode != "verify" and state.get("unlisted", False))
+
         row = read()
         cap = plan.get("captions")
         if mode == "verify":
-            require(guard(row, plan), "Video not processed yet.")
+            require(ready(row), "Video not processed yet.")
             if "thumbnail" in files:
                 require(state.get("thumbnailSha256") == hashes["thumbnail"], "No matching thumbnail receipt.")
             if cap:
                 require(state.get("captionSha256") == hashes["captions"], "No matching caption receipt.")
         else:
-            guard(row, plan)
+            ready(row)
             if cap:
                 require(not state.get("captionPending"), "Check the previous caption request before retrying.")
                 existing = tracks(api, vid, cap)
@@ -285,8 +292,19 @@ def run(prepared, mode, home, token):
             return dict(report, action="edit", currentTitle=row["snippet"]["title"],
                         currentPrivacy=row["status"]["privacyStatus"], currentSchedule=row["status"].get("publishAt"))
 
+        if mode == "unlist":
+            require(when, "The plan has no publication time to restore.")
+            if row["status"]["privacyStatus"] == "private":
+                require(row["status"].get("publishAt"), "Only a scheduled video can be unlisted.")
+                require(instant(when) - datetime.now(timezone.utc) > timedelta(minutes=15),
+                        "Too close to the publication time.")
+                save(unlisted=True)
+                update_parts(api, row, {"status": {**plan.get("status", {}), "privacyStatus": "unlisted"}})
+            poll(read, lambda r: r["status"]["privacyStatus"] == "unlisted", "Unlisting unconfirmed. Check the video.")
+            return dict(report, action="unlisted until --apply restores the schedule")
+
         if mode == "apply":
-            row = poll(read, lambda r: guard(r, plan), "Video still processing. Resume later.", 60)
+            row = poll(read, ready, "Video still processing. Resume later.", 60)
             if "thumbnail" in files and (state.get("thumbnailDigest") != digest
                                          or not row["contentDetails"].get("hasCustomThumbnail")):
                 path = files["thumbnail"]
@@ -314,24 +332,25 @@ def run(prepared, mode, home, token):
         acknowledged = state.get("syntheticAck") if state.get("metadataDigest") == digest else None
         if mode == "apply" and (plan.get("snippet") or plan.get("status")):
             row = read()
-            guard(row, plan)
+            ready(row)
             if not matches(row, plan, acknowledged):
                 result = update_parts(api, row, plan)
                 acknowledged = result.get("status", {}).get("containsSyntheticMedia")
                 if ("containsSyntheticMedia" in plan.get("status", {}) and acknowledged is None
                         and plan.get("snippet")):
                     current = read()
-                    guard(current, plan)
+                    ready(current)
                     result = update_parts(api, current, {"status": plan["status"]})
                     acknowledged = result.get("status", {}).get("containsSyntheticMedia")
                 save(metadataDigest=digest, syntheticAck=acknowledged)
         row = poll(read, lambda r: matches(r, plan, acknowledged),
                    "Metadata or thumbnail not confirmed. Inspect before retrying.")
         if mode == "apply":
-            require(guard(row, plan), "Processing not confirmed.")
+            require(ready(row), "Processing not confirmed.")
             if when and not row["status"].get("publishAt"):
                 future(when)
-                update_parts(api, row, {"status": {"privacyStatus": "private", "publishAt": when}})
+                update_parts(api, row, {"status": {**plan.get("status", {}), "privacyStatus": "private",
+                                                   "publishAt": when}})
         if when:
             def confirmed(r):
                 slot = r["status"].get("publishAt")
@@ -345,7 +364,7 @@ def run(prepared, mode, home, token):
                       syntheticWriteAck=acknowledged, captionId=state.get("captionId"),
                       sha256=hashes, digest=digest, verifiedAt=datetime.now(timezone.utc).isoformat())
         if mode == "apply":
-            save(videoId=vid, channelId=channel, verification=result)
+            save(videoId=vid, channelId=channel, verification=result, unlisted=False)
         return result
 
 
@@ -357,6 +376,8 @@ def main():
     modes.add_argument("--check", action="store_true", help="Check account, target and recent uploads without posting.")
     modes.add_argument("--verify", action="store_true", help="Read back the requested settings without posting.")
     modes.add_argument("--apply", metavar="DIGEST", help="Apply the approved plan matching this digest.")
+    modes.add_argument("--unlist", metavar="DIGEST",
+                       help="Hold the scheduled video unlisted for a comment and related links until --apply.")
     args = parser.parse_args()
     try:
         prepared = prepare(args.manifest.resolve())
@@ -364,9 +385,10 @@ def main():
         if args.plan:
             result = dict(plan=plan, sha256=hashes, digest=digest)
         else:
-            if args.apply is not None:
-                require(args.apply == digest, "Approval digest mismatch. Review the current files and plan.")
-            mode = "verify" if args.verify else "check" if args.check else "apply"
+            for approved in (args.apply, args.unlist):
+                require(approved in (None, digest), "Approval digest mismatch. Review the current files and plan.")
+            mode = ("verify" if args.verify else "check" if args.check
+                    else "apply" if args.unlist is None else "unlist")
             result = run(prepared, mode, default_base_dir(), publishing_token())
         print(json.dumps(result, ensure_ascii=False, indent=2))
         return 0

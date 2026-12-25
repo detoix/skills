@@ -1,5 +1,6 @@
 """Offline channel, upload recovery, scheduling and media checks."""
 import copy
+from datetime import datetime, timedelta, timezone
 import json
 from pathlib import Path
 import sys
@@ -66,6 +67,8 @@ class PublishTests(unittest.TestCase):
             self.assertEqual(body["id"], VIDEO)
             for part in query["part"].split(","):
                 self.row[part].update(body[part])
+                if part == "status" and "publishAt" not in body[part]:
+                    self.row[part].pop("publishAt", None)
             return body
         if resource == "thumbnails/set":
             self.assertEqual(kw["media"], b"art.jpg")
@@ -99,6 +102,40 @@ class PublishTests(unittest.TestCase):
             self.execute("verify")
             self.assertEqual(len(self.writes), 4)
             upload.assert_called_once()
+
+    def test_unlist_for_links_and_restore_schedule(self):
+        with patch.object(pub, "upload", return_value=VIDEO):
+            with self.assertRaisesRegex(YouTubeError, "No recorded upload"):
+                self.execute("unlist")
+            self.execute()
+        self.writes.clear()
+        self.execute("unlist")
+        self.execute("unlist")
+        self.assertEqual(self.row["status"]["privacyStatus"], "unlisted")
+        (_, body), = self.writes
+        self.assertTrue(body["status"]["containsSyntheticMedia"])
+        self.assertNotIn("publishAt", body["status"])
+        with self.assertRaisesRegex(YouTubeError, "private video"):
+            self.execute("verify")
+        self.assertEqual(self.execute("check")["currentPrivacy"], "unlisted")
+        self.assertEqual(self.execute()["publishAt"], WHEN)
+        self.assertEqual([k for k, _ in self.writes], ["videos", "videos"])
+        self.assertEqual(self.writes[-1][1]["status"], {**body["status"], "privacyStatus": "private", "publishAt": WHEN})
+        self.execute("verify")
+        # Only this tool's own window may be closed again.
+        self.row["status"]["privacyStatus"] = "unlisted"
+        with self.assertRaisesRegex(YouTubeError, "private video"):
+            self.execute()
+
+    def test_unlist_needs_a_schedule_and_time_to_restore_it(self):
+        self.plan = dict(channelId=CHANNEL, videoId=VIDEO, publishAt=WHEN)
+        with self.assertRaisesRegex(YouTubeError, "scheduled"):
+            self.execute("unlist")
+        soon = (datetime.now(timezone.utc) + timedelta(minutes=10)).strftime("%Y-%m-%dT%H:%M:%SZ")
+        self.plan["publishAt"] = self.row["status"]["publishAt"] = soon
+        with self.assertRaisesRegex(YouTubeError, "Too close"):
+            self.execute("unlist")
+        self.assertFalse(self.writes)
 
     def test_thumbnail_only_preserves_schedule_and_metadata(self):
         self.plan = dict(channelId=CHANNEL, videoId=VIDEO, thumbnail="art.jpg")
@@ -153,10 +190,13 @@ class PublishTests(unittest.TestCase):
             self.execute()
         digest = self.prepare()[3]
         (self.root / "art.jpg").write_bytes(b"changed")
-        with patch.object(sys, "argv", ["publish", str(self.path), "--apply", digest]), \
-                patch.object(pub, "publishing_token") as token, patch("builtins.print"):
-            self.assertEqual(pub.main(), 1)
-            token.assert_not_called()
+        for option in ("--apply", "--unlist"):
+            for stale in (digest, ""):
+                with patch.object(sys, "argv", ["publish", str(self.path), option, stale]), \
+                        patch.object(pub, "publishing_token") as token, patch.object(pub, "run") as run, \
+                        patch("builtins.print"):
+                    self.assertEqual(pub.main(), 1)
+                    run.assert_not_called()
 
     def test_changed_during_transfer_stays_private_on_retry(self):
         def changed(token, source, *args):

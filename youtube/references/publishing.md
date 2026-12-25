@@ -39,6 +39,17 @@ python scripts/youtube_publish.py "$PLAN" --apply "$DIGEST"
 python scripts/youtube_publish.py "$PLAN" --verify
 ```
 
+A comment and the related link of a Short need a public or unlisted video. Add them right after scheduling, with the Studio tabs open beforehand.
+
+```sh
+python scripts/youtube_publish.py "$PLAN" --unlist "$DIGEST"
+# Post the approved comment, set the related video in Studio
+python scripts/youtube_publish.py "$PLAN" --apply "$DIGEST"
+python scripts/youtube_publish.py "$PLAN" --verify
+```
+
+`--unlist` accepts a scheduled video at least 15 minutes before its time. `--apply` makes it private again with the planned time. Until then the premiere is off, so close the window within a few minutes. The comment and the links stay hidden until the premiere. Pin a comment once the video is public.
+
 `--plan` is offline. `--check` reads YouTube and returns a digest of the plan and file contents. A digest identifies a version. Only the user grants approval. Recheck any changed plan or asset. `--verify` reads back the planned state while the original files remain available. After the scheduled time, check visibility with `youtube_review.py --pin` and the channel ID.
 
 Uploads start private. The script checks processing, requested media and metadata before setting a new time. An accepted thumbnail and `hasCustomThumbnail` confirm API state. Check the displayed image separately when needed, especially for Shorts. Report synthetic media acknowledgment separately if independent readback is missing.
