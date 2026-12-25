@@ -1,65 +1,90 @@
 #!/usr/bin/env python3
-"""Contact sheets of raw/*.png on a mid-grey board: raw_sheet.py [out]
+"""Contact sheets of the raw images on a mid-grey board, to check style, transparency and likeness.
 
-- out/raw_sheet.png: every cut-out, to check style, alpha and consistency
-- out/ref_sheet.png: every cut-out listed in prompts/refs.json ({"name": ["research/ref/…jpg", …]}) beside its
-  references, to compare the cut-out with the person, place, object or species it shows
+  python tools/raw_sheet.py                                         everything, out/raw_sheet.png
+  python tools/raw_sheet.py queen guard --cell 700 --cols 3         a close look at a few
+
+Images listed in prompts/refs.json ({"queen": ["research/ref/coin.jpg"]}) also go beside their references on
+out/ref_sheet.png, to compare them with the person, place, object or species they show.
 """
+import argparse
 import json
-import sys
 from pathlib import Path
+import sys
+
 from PIL import Image, ImageDraw
 
-root = Path(__file__).resolve().parent.parent
-out = Path(sys.argv[1]) if len(sys.argv) > 1 else root / "out" / "raw_sheet.png"
+ROOT = Path(__file__).resolve().parent.parent
+RAW = ROOT / "raw"
 BOARD = (92, 104, 118)
-files = sorted((root / "raw").glob("*.png"))
-if not files:
-    sys.exit("raw/ is empty: nothing to put on a sheet yet")
-cell, cols = 240, 10
-rows = (len(files) + cols - 1) // cols
-sheet = Image.new("RGB", (cols * cell, rows * (cell + 24)), BOARD)
-d = ImageDraw.Draw(sheet)
-for i, f in enumerate(files):
-    im = Image.open(f).convert("RGBA")
-    im.thumbnail((cell - 16, cell - 16))
-    x, y = (i % cols) * cell, (i // cols) * (cell + 24)
-    sheet.paste(im, (x + (cell - im.width) // 2, y + (cell - im.height) // 2), im)
-    a = Image.open(f).getchannel("A") if Image.open(f).mode == "RGBA" else None
-    clear = sum(1 for v in a.getdata() if v == 0) / (a.width * a.height) if a else 0
-    d.text((x + 6, y + cell + 4), f"{f.stem}  {Image.open(f).size}  alpha0 {clear:.0%}", fill=(255, 255, 255))
-out.parent.mkdir(exist_ok=True)
-sheet.save(out)
-print(out, sheet.size)
 
-refs_file = root / "prompts" / "refs.json"
-refs = json.loads(refs_file.read_text(encoding="utf-8")) if refs_file.exists() else {}
-H = 300
-strips = []
-for name, paths in refs.items():
-    raw = root / "raw" / f"{name}.png"
-    if not raw.exists():
-        continue
-    ims = []
-    for p in [raw] + [root / q for q in paths]:
-        im = Image.open(p).convert("RGBA")
-        im = im.resize((max(1, int(im.width * H / im.height)), H))
-        board = Image.new("RGB", im.size, BOARD)
-        board.paste(im, (0, 0), im)
-        ims.append(board)
-    strip = Image.new("RGB", (sum(i.width for i in ims) + 12 * len(ims), H + 22), "white")
-    x = 0
-    for im in ims:
-        strip.paste(im, (x, 0))
-        x += im.width + 12
-    ImageDraw.Draw(strip).text((4, H + 4), f"{name}  vs  " + ", ".join(Path(q).name for q in paths), fill=(0, 0, 0))
-    strips.append(strip)
-if strips:
-    ref = Image.new("RGB", (max(s.width for s in strips), sum(s.height for s in strips)), "white")
+
+def grid(files, cell, cols):
+    sheet = Image.new("RGB", (cols * cell, -(-len(files) // cols) * (cell + 24)), BOARD)
+    draw = ImageDraw.Draw(sheet)
+    for i, f in enumerate(files):
+        im = Image.open(f)
+        size, im = im.size, im.convert("RGBA")
+        clear = im.getchannel("A").histogram()[0] / (size[0] * size[1])
+        im.thumbnail((cell - 16, cell - 16), Image.LANCZOS)
+        x, y = i % cols * cell, i // cols * (cell + 24)
+        sheet.paste(im, (x + (cell - im.width) // 2, y + (cell - im.height) // 2), im)
+        draw.text((x + 6, y + cell + 4), f"{f.stem}  {size[0]}x{size[1]}  empty {clear:.0%}", fill=(255, 255, 255))
+    return sheet
+
+
+def beside_references(files, refs, height=300):
+    strips = []
+    for f in files:
+        if f.stem not in refs:
+            continue
+        images = []
+        for path in [f] + [ROOT / r for r in refs[f.stem]]:
+            im = Image.open(path).convert("RGBA")
+            im = im.resize((max(1, im.width * height // im.height), height), Image.LANCZOS)
+            board = Image.new("RGB", im.size, BOARD)
+            board.paste(im, (0, 0), im)
+            images.append(board)
+        strip = Image.new("RGB", (sum(im.width + 12 for im in images), height + 22), "white")
+        x = 0
+        for im in images:
+            strip.paste(im, (x, 0))
+            x += im.width + 12
+        ImageDraw.Draw(strip).text((4, height + 4), f"{f.stem}  vs  " + ", ".join(Path(r).name for r in refs[f.stem]), fill=(0, 0, 0))
+        strips.append(strip)
+    if not strips:
+        return None
+    sheet = Image.new("RGB", (max(s.width for s in strips), sum(s.height for s in strips)), "white")
     y = 0
     for s in strips:
-        ref.paste(s, (0, y))
+        sheet.paste(s, (0, y))
         y += s.height
-    ref_out = out.with_name("ref_sheet.png")
-    ref.save(ref_out)
-    print(ref_out, ref.size)
+    return sheet
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser.add_argument("names", nargs="*", help="images from raw/, all by default")
+    parser.add_argument("--cell", type=int, default=240)
+    parser.add_argument("--cols", type=int, default=10)
+    parser.add_argument("--out", default="out/raw_sheet.png")
+    a = parser.parse_args()
+    files = [p for p in sorted(RAW.glob("*.png")) + sorted((RAW / "plan").glob("*")) if p.suffix in {".png", ".jpg"}]
+    if unknown := set(a.names) - {p.stem for p in files}:
+        parser.error("not in raw/: " + ", ".join(sorted(unknown)))
+    files = [p for p in files if not a.names or p.stem in a.names]
+    if not files:
+        sys.exit("raw/ is empty: nothing to put on a sheet yet")
+    out = ROOT / a.out
+    out.parent.mkdir(parents=True, exist_ok=True)
+    sheets = [(out, grid(files, a.cell, min(a.cols, len(files))))]
+    refs = ROOT / "prompts/refs.json"
+    if refs.is_file() and (sheet := beside_references(files, json.loads(refs.read_text(encoding="utf-8")))):
+        sheets.append((out.with_name("ref_sheet.png"), sheet))
+    for path, sheet in sheets:
+        sheet.save(path)
+        print(path, sheet.size)
+
+
+if __name__ == "__main__":
+    main()

@@ -1,3 +1,4 @@
+// Serves film/ to play the stage in a browser: node tools/preview.mjs. Add ?t=3 to the address to start there.
 import fs from 'node:fs';
 import http from 'node:http';
 import os from 'node:os';
@@ -7,6 +8,8 @@ import { pathToFileURL } from 'node:url';
 const FILM = path.resolve(import.meta.dirname, '../film');
 const MIME = {
   '.html': 'text/html', '.js': 'text/javascript', '.json': 'application/json',
+  '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.webp': 'image/webp', '.avif': 'image/avif',
+  '.woff2': 'font/woff2', '.ttf': 'font/ttf', '.mp4': 'video/mp4',
   '.png': 'image/png', '.wav': 'audio/wav',
 };
 
@@ -15,7 +18,7 @@ function inside(root, file) {
   return relative !== '..' && !relative.startsWith(`..${path.sep}`) && !path.isAbsolute(relative);
 }
 
-export function serveFilm() {
+export function serveFilm(onFile = () => {}) {
   const root = fs.realpathSync(FILM);
   const server = http.createServer((req, res) => {
     let file;
@@ -28,6 +31,7 @@ export function serveFilm() {
     } catch {
       return res.writeHead(404).end();
     }
+    onFile(path.relative(root, file));
     const stream = fs.createReadStream(file);
     stream.once('error', () => {
       if (res.headersSent) res.destroy();

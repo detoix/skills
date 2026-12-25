@@ -13,16 +13,19 @@ for module in "${modules[@]}"; do
     exit 1
   fi
 done
-if [ -e "$dir" ] && [ -n "$(ls -A "$dir" 2>/dev/null)" ]; then
+if [[ ! "$slug" =~ ^[a-zA-Z0-9][a-zA-Z0-9_-]*$ || ! "$lang" =~ ^[A-Za-z][A-Za-z0-9-]*$ ]]; then
+  echo "Use a simple slug and language code." >&2; exit 1
+fi
+if [ -e "$dir" ] && { [ ! -d "$dir" ] || [ -n "$(ls -A "$dir")" ]; }; then
   echo "$dir exists and is not empty" >&2; exit 1
 fi
 mkdir -p "$dir"
 cp -r "$skill/template/." "$dir/"
-# Snapshot the shared checks so archived film projects remain self-contained.
+# Use the same narration checks as the installed voice tool.
 for module in "${modules[@]}"; do
   cp "$tts/scripts/$module.py" "$dir/tools/"
 done
-mkdir -p "$dir/audio"
+mkdir -p "$dir"/{audio/{effects,music},raw/plan,research/ref,film/{plan,photo,fig},out/review,work}
 python3 - "$dir" "$title" "$slug" "$lang" "$palette" "$scene1" <<'EOF'
 import html
 import json
@@ -51,4 +54,4 @@ for p in Path(root).rglob("*"):
             p.write_text(rendered, encoding="utf-8")
 EOF
 chmod +x "$dir"/tools/*.sh
-echo "created $dir — next: film.json \"voice_library\", then script.md"
+echo "Created project in $dir"

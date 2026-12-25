@@ -1,6 +1,10 @@
 #!/usr/bin/env python3
-"""Generate missing narration, check whole lines and assemble one listening file."""
+"""Generate missing narration, check whole lines and assemble one listening file.
+
+With --shorts it records the new lines of the vertical stories in film.json, wherever their words have changed.
+"""
 import argparse
+import json
 import os
 from pathlib import Path
 import subprocess
@@ -9,7 +13,8 @@ import tempfile
 import soundfile as sf
 
 import asr
-from check_variants import AUDIO, ROOT, TAKES, collect, install, read, select, write
+from check_variants import (AUDIO, ROOT, SHORTS, TAKES, collect, feature_lines, install, provenance, read, select,
+                            short_lines, write)
 from take_qa import TakeHistory
 from take_selection import batch, load_profile
 
@@ -18,20 +23,20 @@ def current(path):
     return asr.sha256(path) if path.is_file() else None
 
 
-def prepare(narr, scenes, redo):
+def prepare(narr, homes, scenes, redo, records):
     """Existing accepted audio is never reranked by a routine run."""
     targets, kept, files = {}, {}, {}
-    records = read(AUDIO / "provenance.json", {}).get("takes", {})
-    for i, line in enumerate(narr, 1):
+    for line in narr:
         if line["scene"] not in scenes:
             continue
         lid = line["id"]
-        path = TAKES / f"output_{i:03d}.wav"
+        path = homes[lid]
         files[path] = current(path)
-        if lid in redo or not path.is_file():
+        rec = records.get(lid, {})
+        rewritten = path.parent == SHORTS and rec.get("sha256") == files[path] and rec.get("text") != line["say"]
+        if lid in redo or not path.is_file() or rewritten:
             targets[lid] = line
             continue
-        rec = records.get(lid, {})
         if (rec.get("sha256") != files[path] or rec.get("text") != line["say"]
                 or rec.get("direction") != line["direction"]):
             raise ValueError(f"{lid}: stale or unverified installed take. Check the script and use --redo {lid} if intended.")
@@ -96,20 +101,25 @@ def listen(scenes, report):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--scenes", default="all", help="all or comma-separated scene numbers")
+    parser.add_argument("--scenes", default="all", help="all or comma-separated scene numbers, or story names with --shorts")
     parser.add_argument("--redo", default="", help="explicitly replace only these installed IDs, comma-separated")
     parser.add_argument("--variants", type=int, choices=range(1, 5), help="initial takes per new line")
     parser.add_argument("--retries", type=int, choices=(0, 1), default=1, help="one extra round of three attempts")
+    parser.add_argument("--shorts", action="store_true", help="the new lines of the vertical stories")
     parser.add_argument("--plan", action="store_true", help="read-only preflight")
     args = parser.parse_args()
-    narration = AUDIO / "narration.json"
-    files = {f: current(f) for f in (narration, ROOT/"film.json", AUDIO/"provenance.json", TAKES/"selection.json")}
-    narr = read(narration)
+    folder = SHORTS if args.shorts else TAKES
+    narr, homes = short_lines() if args.shorts else feature_lines()
+    files = {f: current(f) for f in (AUDIO/"narration.json", ROOT/"film.json", provenance(folder), folder/"selection.json")}
+    records = read(provenance(folder), {}).get("takes", {})
+    if args.shorts and not narr:
+        print("The stories in film.json have no new lines.")
+        return 0
     ids = {l["id"] for l in narr}
     if not ids or len(ids) != len(narr) or any("__" in lid for lid in ids):
         parser.error("Expected unique narration IDs without variant suffixes")
     available = {l["scene"] for l in narr}
-    scenes = available if args.scenes == "all" else {int(v) for v in args.scenes.split(",")}
+    scenes = available if args.scenes == "all" else {v if args.shorts else int(v) for v in args.scenes.split(",")}
     redo = {v.strip() for v in args.redo.split(",") if v.strip()}
     if not scenes <= available or redo - {l["id"] for l in narr if l["scene"] in scenes}:
         parser.error("Unknown scene or --redo line outside the selected scenes")
@@ -121,7 +131,7 @@ def main():
     print("Mood profile:", profile["sha256"] if profile else "none, measuring prosody without calibrated limits")
     if profile:
         print("Moods with prosody retries:", sorted(m for m, g in profile["moods"].items() if "retry" in g))
-    targets, kept, audio_files = prepare(narr, scenes, redo)
+    targets, kept, audio_files = prepare(narr, homes, scenes, redo, records)
     files.update(audio_files)
     if redo:
         # A targeted fix must not start producing the rest of an unfinished film.
@@ -133,7 +143,10 @@ def main():
         tts = Path(os.environ.get("TTS_SKILL", Path.home()/".codex/skills/tts")).expanduser().resolve()
         python = os.environ.get("TTS_PYTHON", tts/".venv/bin/python")
         command = [python, tts/"scripts/narrate.py", "--library", library]
-        subprocess.run([*command, "--lines", narration, "--ids", ",".join(targets), "--plan"], cwd=ROOT, check=True)
+        with tempfile.NamedTemporaryFile("w", suffix=".json", encoding="utf-8") as plan:
+            json.dump(narr, plan, ensure_ascii=False)
+            plan.flush()
+            subprocess.run([*command, "--lines", plan.name, "--ids", ",".join(targets), "--plan"], cwd=ROOT, check=True)
     if args.plan:
         return 0
     report, picks = generate(command, targets, variants, args.retries, profile) if targets else ({}, {})
@@ -141,21 +154,26 @@ def main():
         raise RuntimeError("Project changed during generation. Preserving existing takes.")
     failed = []
     for lid in redo:
-        if not report[lid]["clean"] and lid in read(AUDIO/"provenance.json", {}).get("takes", {}):
+        if not report[lid]["clean"] and lid in records:
             # A failed repair should never remove an existing choice.
             picks.pop(lid, None)
             report[lid]["preserved_previous"] = True
             failed.append(lid)
     report.update(kept)
     if targets:
-        write(AUDIO / "variants_check.json", report)
+        folder.mkdir(parents=True, exist_ok=True)
+        write((folder if args.shorts else AUDIO) / "variants_check.json", report)
     missing = [lid for lid in targets if lid not in picks and lid not in failed]
     if picks:
-        install(narr, picks, report)
+        install(homes, picks, report)
     if failed or missing:
         print("No replacement for:", failed, "No usable audio for:", missing)
         return 2
-    if len(report) == len(audio_files):
+    if args.shorts:
+        for lid in targets:
+            print("ready " if report[lid]["clean"] else "REVIEW", lid, "—", next((c["heard"] for c in report[lid]["candidates"]
+                                                                                if c["variant"] == report[lid]["pick"]), ""))
+    elif len(report) == len(audio_files):
         listen(sorted(scenes), report)
     else:
         print("Targeted repair complete. Other takes are missing in the requested scenes.")

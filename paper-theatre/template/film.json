@@ -7,11 +7,14 @@
  "voice_library": "",
  "voice_moods": {},
  "spoken": {},
+ "spoken_stems": {},
  "gaps": {},
  "figures": {
   "max_side": {},
   "big": []
  },
+ "plates": {},
+ "photos": {},
  "music_mix": {
   "bed_break_db": -12.0,
   "break_fade_seconds": 0.25
@@ -27,17 +30,13 @@
   "title_db": -3.0,
   "transition_db": -5.0,
   "outro_db": -3.0,
-  "transitions": [
-   1,
-   2,
-   3,
-   4,
-   5,
-   6,
-   7,
-   8
-  ],
-  "plan": {}
+  "transitions": [],
+  "plan": {},
+  "opening_signal": true,
+  "opening_signal_palette": null,
+  "outro": true,
+  "modules": {},
+  "phrase_order": {}
  },
  "shorts": {},
  "map": {
@@ -49,5 +48,11 @@
   ],
   "country": null,
   "rivers": []
+ },
+ "sounds": {},
+ "release": {
+  "version": 1,
+  "encoder": "webcodecs",
+  "gpu": "off"
  }
 }

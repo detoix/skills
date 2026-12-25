@@ -10,7 +10,7 @@ Run with the project's audio interpreter (numpy, soundfile, scipy, transcribe-cp
    maps them onto the caption tokens (a number shown as digits covers all the words it is spoken as)
 3. lays the narration out on a timeline  → film/timeline.json, film/audio/vo.wav
 4. asks film/film.js for its sound cues (same anchors as the picture)
-5. synthesises effects and separate bed/foreground music buses → film/audio/mix.wav
+5. combines project WAVs, synthesized effects and separate bed/foreground music buses → film/audio/mix.wav
 """
 import argparse
 import difflib
@@ -35,13 +35,13 @@ import film_config  # noqa: E402
 
 CFG = film_config.load()
 VOICE_RMS = 0.085
-LEAD = 1.15          # silence before the first line: the stage opens
+LEAD = CFG.get("lead", 1.15)   # time to open the stage before the first line
 GAP = 0.55           # default pause between lines
 # pause before a line, from film.json "gaps": room for narration and picture cues
 GAPS = CFG.get("gaps", {})
-TAIL_FIRST, TAIL_LAST = CFG.get("tail_first", 4.0), 14.0  # after the first scene: the title card; after the last: the end card and room for
-                                    # YouTube's end-screen elements (5–20 s), scored by tools/music.py
-TAIL_DEFAULT = 3.55       # time for the chapter transition cue
+TAIL_FIRST = CFG.get("tail_first", 4.0)  # title card
+TAIL_LAST = CFG.get("tail_last", 14.0)   # room for the end screen, if any
+TAIL_DEFAULT = 3.55       # time for a transition cue or a chapter card
 SCENE_GAP = 1.25          # then the transition, just before the first line
 WIPE_LEAD = 0.55          # transition → first line of the scene (film/film.js WIPE_LEAD)
 PACE = 2.75               # words per second, only for provisional lines whose take is not ready yet
@@ -299,8 +299,10 @@ def selected_provenance(path, line, records):
     return {"sha256": digest, "provenance": provenance}
 
 
-def build_voice(scenes, takes_dir, *, preview=False):
+def build_voice(scenes, takes_dir, *, preview=False, opening_only=None):
     narr = [l for l in json.loads((ROOT / "audio/narration.json").read_text(encoding="utf-8"))]
+    if opening_only is None:
+        opening_only = len(scenes) == 1
     index = {l["id"]: k + 1 for k, l in enumerate(narr)}
     use = [l for l in narr if l["scene"] in scenes]
     provenance_path = ROOT / "audio/provenance.json"
@@ -344,8 +346,9 @@ def build_voice(scenes, takes_dir, *, preview=False):
             source_info["asr"] = {"cache_sha256": r["sha256"], "cached": r["cached"]}
         tokens = spans_to_tokens(l["spans"], times)
         if n:
-            first_of_scene = use[n - 1]["scene"] != l["scene"]
-            t += SCENE_GAP if first_of_scene else GAPS.get(l["id"], GAP)
+            prior = use[n - 1]["scene"]
+            tail = TAIL_FIRST if prior == use[0]["scene"] else TAIL_DEFAULT
+            t += GAPS.get(l["id"], GAP if prior == l["scene"] else tail + SCENE_GAP)
         dur = len(x) / SR
         lines.append({
             "id": l["id"], "scene": l["scene"], "text": l["text"], "start": round(t, 3), "end": round(t + dur, 3), "provisional": provisional,
@@ -360,15 +363,14 @@ def build_voice(scenes, takes_dir, *, preview=False):
             "duration_trimmed": round(dur, 3), "gain_db": round(db(gain), 2), "asr": heard, "asr_match": round(ratio, 3),
         })
         t += dur
-        last_of_scene = n + 1 == len(use) or use[n + 1]["scene"] != l["scene"]
-        if last_of_scene:
-            t += TAIL_FIRST if l["scene"] == use[0]["scene"] else TAIL_LAST if l["scene"] == use[-1]["scene"] else TAIL_DEFAULT
-    total = round(t, 3)
+    total = round(t + (TAIL_FIRST if opening_only else TAIL_LAST), 3)
     vo = np.zeros(int(total * SR) + SR, dtype="float32")
     for t0, x in clips:
         i = int(t0 * SR)
         vo[i:i + len(x)] += x
     tl = {"fps": 30, "duration": total, "lines": lines}
+    if opening_only:
+        tl["opening_only"] = True
     if preview:
         return tl, vo[: int(total * SR)]
     (ROOT / "film/timeline.json").write_text(json.dumps(tl, ensure_ascii=False, indent=1), encoding="utf-8")
@@ -442,6 +444,116 @@ def make_sfx():
     return s
 
 
+def project_sound(spec, path):
+    """Read only the selected interval, in seconds. A recording shorter than duration ends by itself, a longer one fades."""
+    with sf.SoundFile(path) as src:
+        rate = src.samplerate
+        start = round(float(spec.get("offset", 0)) * rate)
+        left = len(src) - start
+        size = min(left, round(float(spec["duration"]) * rate)) if "duration" in spec else left
+        if start < 0 or size <= 0:
+            raise ValueError(f"{path}: offset or duration outside source WAV")
+        if size < left:
+            spec.setdefault("fade_out", round(min(0.7, size / rate / 2), 3))
+        if src.channels not in (1, 2):
+            raise ValueError(f"{path}: expected mono or stereo WAV")
+        src.seek(start)
+        x = src.read(size, dtype="float32", always_2d=True)
+    if rate != SR:
+        x = signal.resample_poly(x, SR, rate, axis=0)
+    if not np.isfinite(x).all():
+        raise ValueError(f"{path}: non-finite samples")
+    return x
+
+
+def sound_buses(events, n, levels=None):
+    """Render the same anchored cues for films and shorts, before mix gain and ducking."""
+    import music as score
+    buses = {key: np.zeros((n, 2), dtype="float32") for key in ("effects", "ambience")}
+    sources = CFG["sounds"]
+    builtins, hashes, turns, proof = None, {}, {}, []
+    rng = np.random.default_rng(3)
+    for cue in events:
+        name = cue["name"]
+        source = sources.get(name, {})
+        spec = {**source, **cue}
+        bus = spec.get("bus", "effects")
+        if bus not in buses:
+            raise ValueError(f"{name}: unknown sound bus {bus}")
+        if name in sources:
+            # Several recordings of one sound play in turn, so a repeated action does not repeat its sound.
+            files = [source["file"]] if isinstance(source["file"], str) else source["file"]
+            turns[name] = turns.get(name, -1) + 1
+            file = files[turns[name] % len(files)]
+            path = score.project_wav(file)
+            x = project_sound(spec, path)
+            if path not in hashes:
+                hashes[path] = hashlib.sha256(path.read_bytes()).hexdigest()
+            spec.update(file=file, sha256=hashes[path])
+            default_pan = 0.0
+        else:
+            if builtins is None:
+                builtins = make_sfx()
+            if name not in builtins:
+                raise ValueError(f"{name}: unknown sound cue. Add a WAV to film.json sounds.")
+            x = builtins[name][:, None]
+            default_pan = rng.uniform(-0.36, 0.36)
+        pan = float(spec.get("pan", default_pan))
+        gain = float(spec.get("gain", 1)) * 10 ** (float(spec.get("gain_db", 0)) / 20)
+        t = float(spec["t"])
+        fade_in, fade_out = float(spec.get("fade_in", 0)), float(spec.get("fade_out", 0))
+        if (not np.isfinite([t, gain, pan, fade_in, fade_out]).all() or abs(pan) > 1
+                or min(t, fade_in, fade_out) < 0):
+            raise ValueError(f"{name}: invalid sound time, gain, pan or fade")
+        if fade_in or fade_out:
+            x = score.fades(x, fade_in, fade_out)
+        if x.shape[1] == 1:
+            gains = (0.7 * (1 - pan), 0.7 * (1 + pan))
+        else:
+            gains = (min(1, 1 - pan), min(1, 1 + pan))
+        clip = x * np.asarray(gains, dtype="float32") * gain
+        score.add(buses[bus], clip, t)
+        if levels is not None:
+            start = round(t * SR)
+            levels.append((start, clip[:max(0, n - start)]))
+        proof.append(dict(spec, pan=pan, bus=bus))
+    return buses["effects"], buses["ambience"], proof
+
+
+def review_effects(records, levels, voice, gains):
+    """Measure each cue under speech after ducking, before the common master gain."""
+    import music as score
+    active = score.active_mask(voice)
+    seen = {}
+    for cue, (start, clip) in zip(records, levels, strict=True):
+        name = cue["name"]
+        identity = cue.get("sha256", name)
+        seen[identity] = seen.get(identity, 0) + 1
+        cue["occurrence"] = seen[identity]
+        if seen[identity] == 3:
+            print(f"Review repeated cue: {name} at {start / SR:.2f}s")
+        end = start + len(clip)
+        mask = active[start:end]
+        if not mask.any():
+            continue
+        x = clip * gains[cue["bus"]][start:end, None]
+        # Use short speech windows so one loud effect cannot hide in a long bed.
+        windows = []
+        for i in range(0, len(x), SR // 4):
+            span = slice(i, i + SR // 4)
+            on = mask[span]
+            if not on.any():
+                continue
+            v = voice[start:end][span][on]
+            fx = x[span][on]
+            margin = 10 * np.log10((np.mean(v**2) + 1e-12) / (np.mean(fx**2) + 1e-12))
+            windows.append((float(margin), (start + i) / SR))
+        margin, at = min(windows)
+        cue.update(voice_over_cue_min_db=round(margin, 2), review_at=round(at, 3))
+        if margin < 18:
+            print(f"Review cue under speech: {name} at {at:.2f}s, voice margin {margin:.1f} dB")
+
+
 def cues(tl):
     code = ("import {soundCues} from './film/film.js'; import fs from 'node:fs';"
             "console.log(JSON.stringify(soundCues(JSON.parse(fs.readFileSync('film/timeline.json','utf8')))))")
@@ -465,51 +577,40 @@ def main():
         tl = json.loads((ROOT / "film/timeline.json").read_text(encoding="utf-8"))
         vo, _ = sf.read(OUT / "vo.wav", dtype="float32")
     else:
-        tl, vo = build_voice(scenes, ROOT / args.takes)
+        pilot = args.scenes != "all" and scenes == [narr[0]["scene"]]
+        tl, vo = build_voice(scenes, ROOT / args.takes, opening_only=pilot)
+        sf.write(OUT / "vo.wav", vo, SR)
     t1 = time.perf_counter()
     total = tl["duration"]
     n = len(vo)
-    sf.write(OUT / "vo.wav", vo, SR)
-
-    sfx = make_sfx()
-    fx = np.zeros((n + SR * 3, 2), dtype="float32")
-    rng = np.random.default_rng(3)
-    cue_list = cues(tl)
-    for c in cue_list:
-        x = sfx[c["name"]] * c["gain"]
-        a = int(c["t"] * SR)
-        pan = 0.5 + rng.uniform(-0.18, 0.18)
-        fx[a:a + len(x), 0] += x[: len(fx) - a] * (1 - pan) * 1.4
-        fx[a:a + len(x), 1] += x[: len(fx) - a] * pan * 1.4
-    fx = fx[:n]
 
     import music as score
+    levels = []
+    fx, ambience, cue_list = sound_buses(cues(tl), n, levels)
+    effect_gain = (0.32 * (1 - 0.6 * score.duck_envelope(vo, n, tl, CFG["music"]))).astype("float32")
+    review_effects(cue_list, levels, vo, dict(effects=effect_gain, ambience=effect_gain))
+    del levels
+    fx *= effect_gain[:, None]
+    ambience *= effect_gain[:, None]
     music_stems = {}
     music, solo = score.render(tl, vo, stems=music_stems, mix_settings=CFG.get("music_mix"))
-    fit = lambda x: np.pad(x[:n], ((0, max(0, n - len(x))), (0, 0)))
-    music, solo = fit(music), fit(solo)
-    # Poziomy muzyki liczy tools/music.py względem głosu, kwestia po kwestii.
-    g = 1.0
-    fx = fx * (1 - 0.6 * score.duck_envelope(vo, len(fx), tl))[:, None]
-    mix = np.stack([vo, vo], 1) * 1.0 + fx * 0.32 + music
-    # loudness: YouTube plays back at about -14 LUFS, so master there; the AAC encoder can lift an inter-sample peak by
-    # about 3 dB, so the true peak (4x oversampled) is held at -2 dBTP to stay under -1 dBTP in the encoded file
+    mix = vo[:, None] + fx + ambience + music
+    # Leave headroom for true-peak changes during AAC encoding.
     loud = score.lufs(mix)
     if not np.isfinite(loud):   # a silent mix (nothing to hear yet): leave it as it is
         loud = -14.0
-    mix = mix * 10 ** ((-14 - loud) / 20)
+    k_master = 10 ** ((-14 - loud) / 20)
+    mix *= k_master
     peak = np.abs(mix).max()
     if peak > 0.89:
         mix = np.tanh(mix / 0.89 * 1.0) * 0.89
     mix = true_peak_limit(mix, -2.0)
     out_path = Path(args.out) if args.out else OUT / "mix.wav"
     sf.write(out_path, mix, SR, subtype="PCM_24")
-    k_master = 10 ** ((-14 - loud) / 20)
-    sf.write(out_path.with_name(out_path.stem + "_music.wav"), (music * k_master).astype("float32"), SR, subtype="PCM_24")
-    for name, stem in music_stems.items():
-        sf.write(out_path.with_name(out_path.stem + "_music_" + name + ".wav"),
-                 (fit(stem) * g * k_master).astype("float32"), SR, subtype="PCM_24")
-    sf.write(out_path.with_name(out_path.stem + "_music_solo.wav"), np.clip(solo * k_master, -1, 1).astype("float32"), SR, subtype="PCM_24")
+    stems = {"music": music, "music_solo": solo, "effects": fx, "ambience": ambience,
+             **{f"music_{name}": x for name, x in music_stems.items()}}
+    for name, stem in stems.items():
+        sf.write(out_path.with_name(f"{out_path.stem}_{name}.wav"), stem * k_master, SR, subtype="PCM_24")
     print(f"loudness {loud:.1f} LUFS → -14 LUFS, final {score.lufs(mix):.1f} LUFS")
     (ROOT / "audio/cues.json").write_text(json.dumps(cue_list, indent=1))
     t2 = time.perf_counter()

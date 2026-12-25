@@ -1,6 +1,6 @@
 // Przejścia: dobierz je do świata filmu, usuń niepasujące, dopisz własne (references/visuals.md). Każde zasłania cały kadr dokładnie w T (wtedy podmienia się plan),
 // a potem odsłania nowy plan. Czysta funkcja czasu S, jak reszta sceny.
-//   fala      woda z pianą i ławicą śledzi, wznosi się od dołu i wychodzi górą
+//   fala      woda z pianą, wznosi się od dołu i wychodzi górą
 //   zagiel    pasiasty żagiel przechodzi przez scenę od lewej do prawej
 //   pergamin  arkusz rozwija się z rolki od góry; zwija się z powrotem
 //   cegly     mur układa się od dołu; potem cegły spadają od góry
@@ -9,7 +9,8 @@
 //   kurtyna   teatralna kurtyna z lambrekinem zasuwa się z obu stron
 //   deska     deska na sznurkach spada z góry ze sprężystym lądowaniem
 //   paski     paski papieru przesuwają się przez kadr; neutralne, do filmów i cięć bez własnego gestu
-import { W, H, KRAFT, INK, clamp, lerp, seg, ease, hash, hs, paper, place, rectPts, circlePts, cut, fontOf } from './engine.js';
+import { W, H, FPS, KRAFT, INK, clamp, lerp, seg, ease, hash, hs, paper, place, rectPts, circlePts, fontOf } from './engine.js';
+import { headline } from './direction.js';
 import { COL, hang, strings, withCard, cardFace, wipe } from './stage.js';
 
 /** Czas domknięcia i otwarcia dla krótkich cięć w scenie (s). */
@@ -36,7 +37,7 @@ export function transitionSound(add, tr) {
 }
 
 /** Rysuje przejście. tr = { T, kind, seed, close, hold, open, title, sub }. */
-export function transition(ctx, S, tr, tex, img) {
+export function transition(ctx, S, tr, tex) {
   const { T, kind, seed = 1, close = DEFAULT.close, hold = 0, open = DEFAULT.open } = tr;
   const t0 = T - hold - close;
   if (S < t0 || S > T + open) return;
@@ -44,15 +45,14 @@ export function transition(ctx, S, tr, tex, img) {
   const q = ease.inOut(seg(S, T, T + open));
   ctx.save();
   ctx.globalAlpha = 1; ctx.globalCompositeOperation = 'source-over';
-  ({ fala, zagiel, pergamin, cegly, plomienie, pieczec, kurtyna, deska, paski }[kind])(ctx, S, p, q, seed, tex, img, tr);
+  ({ fala, zagiel, pergamin, cegly, plomienie, pieczec, kurtyna, deska, paski }[kind])(ctx, S, p, q, seed, tex, tr);
   ctx.restore();
   if (tr.title) chapterCard(ctx, S, tr, t0 + close * 0.55);
 }
 
 // Karta rozdziału: spada na sznurkach, gdy przejście się domyka, wylatuje przy otwarciu.
 function chapterCard(ctx, S, tr, t0) {
-  const b = Math.floor(S * 7.5 + 1e-4);
-  const c = hang(S, b, { x: 960, y: 470, w: 1240, h: 300, t0, t1: tr.T - 0.1, seed: tr.seed, swing: 1.4 });
+  const c = hang(S, { x: 960, y: 470, w: 1240, h: 300, t0, t1: tr.T - 0.1, seed: tr.seed, swing: 1.4 });
   if (!c) return;
   strings(ctx, c);
   withCard(ctx, c, () => {
@@ -60,10 +60,8 @@ function chapterCard(ctx, S, tr, t0) {
     paper(ctx, rectPts(c.w - 44, c.h - 44, tr.seed + 8, 3), { fill: COL.cream, rim: 2, rimColor: COL.terracotta, lift: 0 });
     ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
     if (tr.sub) { ctx.font = fontOf(36); ctx.fillStyle = COL.kraftDark; ctx.fillText(tr.sub, 0, -82); }
-    let size = 92;
-    ctx.font = fontOf(size);
-    while (ctx.measureText(tr.title).width > c.w - 110) { size -= 4; ctx.font = fontOf(size); }
-    ctx.fillStyle = COL.terracotta; ctx.fillText(tr.title, 0, tr.sub ? 22 : 6);
+    headline(ctx, tr.title, { x: 0, y: tr.sub ? 36 : 0, w: c.w - 110,
+      rows: 2, size: tr.sub ? 68 : 88, color: COL.terracotta });
   });
 }
 
@@ -78,8 +76,8 @@ function waveEdge(y, amp, wl, ph, x0 = -60, x1 = W + 60) {
   for (let x = x0; x <= x1; x += 26) pts.push([x, y + amp * Math.sin(x / wl + ph) + amp * 0.35 * Math.sin(x / (wl * 0.37) + ph * 1.7)]);
   return pts;
 }
-function fala(ctx, S, p, q, seed, tex, img) {
-  const roll = Math.floor(S * 15) / 15 * 2.4;
+function fala(ctx, S, p, q, seed, tex) {
+  const roll = S * 2.4;
   // górna krawędź podnosi się aż za kadr, dolna rusza dopiero po T
   const top = lerp(H + 160, -240, p);
   const bottom = lerp(H + 260, -320, q);
@@ -92,19 +90,6 @@ function fala(ctx, S, p, q, seed, tex, img) {
     paper(ctx, poly, { fill, rim: i === 0 ? 7 : 4, rimColor: i === 0 ? '#e9efee' : '#c8d3d8', lift: 0.8 });
     ctx.save(); ctx.beginPath(); poly.forEach(([x, y], k) => (k ? ctx.lineTo(x, y) : ctx.moveTo(x, y))); ctx.closePath(); brush(ctx, tex, 0.35); ctx.restore();
   });
-  // ławica śledzi w środku wody
-  if (img && img.herring) {
-    const clipTop = top + 40, clipBottom = bottom;
-    for (let i = 0; i < 26; i++) {
-      const dir = i % 3 === 0 ? -1 : 1;
-      const speed = 620 + hash(i + seed, 3) * 520;
-      const span = W + 700;
-      const x = ((hash(i + seed, 4) * span + dir * S * speed) % span + span) % span - 350;
-      const y = 60 + hash(i + seed, 5) * (H - 120) + Math.sin(S * 3 + i) * 10;
-      if (y < clipTop + 50 || y > clipBottom - 40) continue;
-      cut(ctx, img.herring, { x, y, w: 150 + hash(i, 6) * 120, ay: 0.5, flip: dir > 0, lift: 0.5, rot: Math.sin(S * 4 + i) * 3 });
-    }
-  }
 }
 
 // ---------- żagiel ----------
@@ -220,7 +205,7 @@ function cegly(ctx, S, p, q, seed, tex) {
 
 // ---------- płomienie ----------
 function plomienie(ctx, S, p, q, seed, tex) {
-  const flick = Math.floor(S * 15);
+  const flick = Math.floor(S * FPS + 1e-4);
   const COLS = ['#6f2c1d', '#b8432f', '#e0702f', '#f2a83b', '#f7d36b'];
   const level = lerp(-60, H + 340, p) - lerp(0, H + 520, q);   // wysokość ognia od dołu
   COLS.forEach((fill, l) => {
@@ -315,7 +300,7 @@ function kurtyna(ctx, S, p, q, seed) {
 
 // ---------- paski ----------
 // Paski papieru (stage.js → wipe); przy karcie rozdziału stoją zamknięte przez cały czas jej wiszenia.
-function paski(ctx, S, p, q, seed, tex, img, tr) {
+function paski(ctx, S, p, q, seed, tex, tr) {
   const { T, hold = 0, close = DEFAULT.close, open = DEFAULT.open } = tr;
   const covered = T - hold;
   // Map the two durations independently onto wipe's complete close/open cycle.
@@ -326,7 +311,7 @@ function paski(ctx, S, p, q, seed, tex, img, tr) {
 }
 
 // ---------- deska ----------
-function deska(ctx, S, p, q, seed, tex, img, tr) {
+function deska(ctx, S, p, q, seed, tex, tr) {
   const up = ease.back(p);
   const y = lerp(-H - 120, -24, up) - ease.in(q) * (H + 300);
   const poly = place(rectPts(W + 90, H + 90, seed, 6), { x: W / 2, y: y + H / 2 + 30 });

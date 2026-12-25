@@ -1,0 +1,3 @@
+A full-frame painted set for a handmade paper theatre, in {{PALETTE}}. Use the project's chosen level of realism and the supplied view, time of day and light. Build it in clear layers, near, middle and far, with haze between them and shadows that follow the light. Keep the horizon, doorways and ground plane plausible for figures of the film's scale. Include symbols or lettering only when specified and supported by the reference.
+
+The picture fills all four edges. It is an empty stage: the lower third stays open and calm, because cut-out figures will stand there.

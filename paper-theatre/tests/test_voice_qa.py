@@ -43,6 +43,84 @@ class FilmQA(unittest.TestCase):
                 self.assertEqual(line["text"], text)
                 self.assertEqual(line["say"], "Davno хór." if lang == "pl-PL" else text)
 
+    def test_names_of_the_film_keep_their_endings_in_every_language(self):
+        for lang, text, say in (("pl-PL", "Dom „Matteusa”, w 102 roku.", "Dom „Mateusa”, w sto drugim roku."),
+                                ("en", "Matteus came.", "Mateus came.")):
+            with self.subTest(lang=lang):
+                self.make_film(lang, text)
+                config = json.loads((self.root/"film.json").read_text())
+                config.update(spoken={"102 roku": "{102|sto drugim} roku"}, spoken_stems={"matteus": "mateus"})
+                (self.root/"film.json").write_text(json.dumps(config))
+                self.run_script("spoken_rules.py")
+                self.run_script("script.py")
+                line = json.loads((self.audio/"narration.json").read_text())[0]
+                self.assertEqual((line["text"], line["say"]), (text, say))
+
+    def test_records_the_new_lines_of_the_stories_and_accepts_a_manual_choice(self):
+        self.make_film("pl", "Dawno.")
+        config = json.loads((self.root/"film.json").read_text())
+        line = lambda name, text: {"text": text, "direction": "calm", "take": f"audio/shorts/{name}.wav"}
+        config.update(voice_library="voice", shorts={"list": {
+            "title": "List", "open": line("list_open", "Dawno."), "parts": [["s1_01", None, None], line("list_next", "Potem.")],
+            "endings": {"youtube": dict(line("list_yt", "Koniec."), banner="Film"), "social": {}}}})
+        (self.root/"film.json").write_text(json.dumps(config))
+        self.run_script("script.py")
+        (self.tools/"asr.py").write_text("""
+import hashlib
+from pathlib import Path
+import soundfile as sf
+ROOT = Path(__file__).resolve().parents[1]
+def language(): return "pl"
+def sha256(p): return hashlib.sha256(p.read_bytes()).hexdigest()
+def transcribe(paths, verbose=False):
+    rows = []
+    for path in paths:
+        text = {100: "Dawno", 110: "Potem", 120: "Koniec"}.get(round(sf.info(path).duration*100), "Coś")
+        rows.append(dict(path=str(path), text=text, words=[dict(w=text, s=.1, e=.8)], sha256=sha256(path), cached=True, transcribe_seconds=0))
+    return rows, {"model": "fixture"}
+""")
+        fake = self.root/"fake/scripts"
+        fake.mkdir(parents=True)
+        (fake/"narrate.py").write_text("""
+import json, sys, hashlib
+from pathlib import Path
+import numpy as np
+import soundfile as sf
+lines = json.loads(Path(sys.argv[sys.argv.index('--lines')+1]).read_text())
+if '--plan' in sys.argv:
+    print('PLAN', sys.argv[sys.argv.index('--ids')+1])
+    sys.exit(0)
+folder, takes = Path(sys.argv[sys.argv.index('--out')+1]), {}
+for i, line in enumerate(lines, 1):
+    n = {'Davno.': 100, 'Potem.': 110}.get(line['say'], 130)
+    file = folder/f'output_{i:03d}.wav'
+    sf.write(file, np.pad(np.random.default_rng(int(folder.name[-3:])*99+i).normal(0, .1, n*160-3200), 1600), 16000)
+    takes[line['id']] = dict(sha256=hashlib.sha256(file.read_bytes()).hexdigest(), text=line['say'], direction=line['direction'])
+(folder/'provenance.json').write_text(json.dumps(dict(takes=takes)))
+""")
+        def run(tool, *args):
+            r = subprocess.run([sys.executable, "-B", self.tools/tool, *args], cwd=self.root, capture_output=True, text=True,
+                               env={**os.environ, "TTS_SKILL": str(fake.parent), "TTS_PYTHON": sys.executable})
+            self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+            return r.stdout
+        out = run("auto_voice.py", "--shorts")
+        self.assertIn("PLAN list_open,list_next,list_yt", out)
+        self.assertIn("REVIEW list_yt", out)
+        self.assertFalse((self.audio/"takes").is_dir() and list((self.audio/"takes").glob("*.wav")))
+        records = json.loads((self.audio/"shorts/provenance.json").read_text())["takes"]
+        self.assertEqual({k: r["text"] for k, r in records.items()}, {"list_open": "Davno.", "list_next": "Potem.", "list_yt": "Koniec."})
+        self.assertNotIn("PLAN", run("auto_voice.py", "--shorts"))
+        # The words changed, so only this line is recorded again. The old take stays beside the new one.
+        config["shorts"]["list"]["parts"][1]["text"] = "Potem deszcz."
+        (self.root/"film.json").write_text(json.dumps(config))
+        self.assertIn("PLAN list_next\n", run("auto_voice.py", "--shorts"))
+        self.assertTrue((self.audio/"shorts/list_next_v1.wav").is_file())
+        second = json.loads((self.audio/"auto_002/provenance.json").read_text())["takes"]["list_yt__auto002_2"]
+        run("check_variants.py", "--pick", "list_yt=auto002_2")
+        chosen = self.audio/"shorts/list_yt.wav"
+        self.assertEqual(hashlib.sha256(chosen.read_bytes()).hexdigest(), second["sha256"])
+        self.assertEqual(json.loads((self.audio/"shorts/selection.json").read_text())["choices"]["list_yt"]["ranking"], {"method": "manual"})
+
     def test_prefer_complete_take_and_report_duplicate(self):
         self.make_film("en", "Two words.")
         self.run_script("script.py")

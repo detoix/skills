@@ -1,5 +1,8 @@
 // This film's settings for the stage (stage.js). The tools read film.json; these are the picture's.
 
+// The channel's name on the sign that closes the film (documents.js endBoard).
+export const CHANNEL = '';
+
 // Which words get which colour of card when a label has no style of its own (stage.js chipStyle):
 // gold highlight · red name · violet legend/myth · white number · kraft everything else.
 // Stems of this film's words, matched at the start of the word, case-insensitive.

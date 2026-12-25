@@ -1,55 +1,17 @@
-# Cut-outs and scenes
+# Directing the picture
 
-## Cut-outs
+Choose what the viewer should notice, then choose a shot. An establishing view can orient us, a gesture can change our reading of a face, a close-up can reveal the detail behind a claim. A still photograph, a long hold or a cut to the next place may do that work on its own.
 
-- A cut-out of anything that exists or existed — a person, a place, an object, a species — starts from its reference: a portrait, photograph, drawing or plan of the right period (Wikimedia Commons and Wikipedia hold most), saved in `research/ref/` with its source and listed in `prompts/refs.json` (`{"name": ["research/ref/…"]}`). Generic or invented things (a crowd, a meadow, a legend) need none.
-- One prompt file per group in `prompts/`: the text of `_style.txt` first, then one numbered asset per line with its file name and visual requirements. An asset with a reference gets a prompt of its own and the reference attached, the prompt saying the image guides shape, proportions, colour and identifying details while the style stays the cut-out's.
-- Generate with Codex imagegen (`codex exec -c model_reasoning_effort=low -s workspace-write --skip-git-repo-check -C . "$(cat prompts/<set>.txt)" [-i research/ref/<file>]`), several sets in parallel. `-i` takes several files, so it goes after the prompt; before it, it swallows the prompt as another image and Codex waits for a prompt on stdin.
-- `tools/raw_sheet.py` makes two sheets: all cut-outs (style, alpha, consistency) and each referenced cut-out beside its references. Compare them before animation: silhouette, proportions, construction, component count, attachments, colouring, face and dress, and the identifying details discussed in narration.
-- A setting shows the time of the scene: vegetation, land use, buildings and dress of that moment, not of today. A site shown as it looks now is labelled as today.
-- Stylisation may simplify surface treatment but must preserve the evidence-bearing structure. If the evidence does not support a visible detail, omit it or mark the reconstruction rather than inventing a factual feature. Imagegen invents such details on its own, most often heraldry, flags and national colours: the style forbids emblems an asset does not name, a prompt names one only when a source of the period shows it, and the contact sheets are checked for them.
-- Check the assembled object and any separate close-up as the same construction. After replacing an asset, revisit anchors, labels and actions against its new proportions.
-- `tools/prep_figures.py` → `film/fig/<name>.png` + `meta.json`; big sets and maps get more pixels (`film.json` → `figures`).
-- `tools/grid.py name …` draws a 10 % grid over figures to read anchor points (hands, heads, the spot where a label goes).
+## Build the world
 
-## Scenes (`film/scenes/sN.js`)
+- Set the material, palette, scale, light and typography around the subject. Paper can carry sober portraits, miniature sets, archival prints and diagrams. Give each a distinct purpose. Replace the sample landscape in `film/scenes/s1.js`.
+- Plan a repeated setting once. Keep the horizon, doorways, ground plane, eye lines and direction of light consistent across angles. Separate a foreground obstruction when a person should pass behind it. Ask for the poses the action actually needs.
+- For a real subject, keep the dated source in `research/ref/` and list it in `prompts/refs.json`, e.g. `{"boat":["research/ref/side.jpg"]}`. Check silhouette, proportions, attachments, face, dress, lettering and symbols against the evidence. Distinguish a reconstruction from an original document. Keep the source, rights and required credits with every photograph or map.
+- Describe the look of the whole film once, for cut-outs in `prompts/_cutout.txt` and for scenery in `prompts/_backdrop.txt`. List every image in `prompts/assets.txt`, in sets that share a brief, references and an angle. `tools/illustrate.py` shows what is missing and with `--order` has it painted. Cut-outs arrive in `raw/` as transparent PNGs, scenery in `raw/plan/` as full rectangular images. Leave room for the planned crop and camera travel.
+- Compare the contact sheets from `tools/raw_sheet.py` with the references. `tools/prep_images.py` trims the cut-outs for `film/fig/`, enlarges the scenery for `film/plan/` and crops the photographs listed in `film.json` for `film/photo/`. Locate pivots with `tools/grid.py`. Recheck the assembled picture after a replacement, especially hands, feet, labels and moving joints.
 
-Each scene module exports:
+## Stage and review
 
-- `FIGURES` — cut-out names it uses
-- `anchors(tl)` — its cue times from `anchorsOf(tl)`: `L.sN_MM.start/.end`, `wt('sN_MM', 'prefix')` (start of the first word beginning with prefix)
-- `soundCues(tl)` — `{ t, name, gain }` for every visible action (names from `tools/build_audio.py` `make_sfx`: pop, swish, whoosh, slide_down, thud, thud_soft, stamp, clay, strips, rise, glint, …)
-- `createScene(tl, img, tex)` → `{ draw(ctx, S, t, b), overlay(ctx, S) }`; `draw` picks the current set with `setIndex(S, cuts)`, `overlay` draws the transitions between sets
+Use [shots and animation](animation.md) for the scene interface and [maps](maps.md) for sourced geography. In `film/film.js`, register scene modules in order in `MODULES`. For a chapter break, set its transition and title in `CHAPTERS`. Design the reveal and its sound together in `film/transitions.js`. Ordinary shot changes inside a chapter can be clean cuts. Use `ERAS` and `RAIL_YEARS` in `film/config.js` only if a dated timeline helps.
 
-Add the module to `film/film.js` (`MODULES`) and the eras of the timeline rail to `ERAS` there; the rail's span of years is `film/config.js` → `RAIL_YEARS`.
-
-Library (`film/kit.js`, `film/stage.js`, `film/geo.js`): `piece` (a cut-out that pops in, boils, hops), `label` (a word card), `hang`/`picCard` (cards on strings), `backdrop`, `landscape`, `frescoRoom`, `nightSky`, `seaSet`, `board`, `mapView`/`areaOn`/`lineOn`/`camera`/`km` (maps from coordinates) with `pin`/`trail`/`along` at `view.pt([lon, lat])`, `mapAt` (a map cut-out, only after geographic verification), `yearCard`, `sparkle`, `stamp`, `flames`, `beads`, `glow`, `wipe`. The drawing helpers do not validate the geography or the evidence behind an asset.
-
-## Transitions (`film/transitions.js`)
-
-A cut is a moment of the film, so it varies in both picture and sound.
-
-- Choose the set with the art direction. The paper strips (`paski`) are a neutral option, and gestures from the film's world add character: what its people handle and what surrounds them (a wave with herrings, a sail, a wall going up, a wax seal). Add kinds to `film/transitions.js` as the film needs them.
-- Picture: never the same kind at consecutive cuts, and no kind dominates the film. Each one covers the whole frame at `T`, the set changes under it, and it uncovers the new set just before the line starts. Cuts inside a scene are short (`cutsOf` in each scene); a chapter change is longer and holds a title card (`film/film.js` → `CHAPTERS`: supply a kind and a title for each scene after the first).
-- Sound: each kind has its own effects, matching its material (`transitionSound`), called from the scene's `soundCues` for every cut. A chapter change also gets a musical gesture from the library, in an order without repeats (`film.json` → `music.transitions`).
-- The user approves the set at the pilot, with sound on.
-
-## Maps — check them like facts
-
-- Build factual maps from sourced geographic geometry and coordinates: `tools/geodata.py` cuts Natural Earth to the film's window (`film.json` → `map`; wider than the widest view, or the view runs off the painted map) and `film/geo.js` draws it in one projection for coastlines, water, borders, pins, areas, lines, camera moves and zooms.
-- A line or area known only from a published map (a frontier, an ice limit, a coastline of the past) is read off that figure with `tools/georef.py`: control points of known coordinates spread over the figure, an affine fit, the residuals kept in the module's header and the precision said on screen ("simplified, after …").
-- Apply the agreed painted-paper treatment to the verified geometry. An attractive generated map or a grid measured over it does not establish that its geography is true; generated backgrounds require geographic verification before factual use.
-- Check topology and relative position as well as pin placement: land and water connections, river flow, coastlines, islands and the relevant extent of the view. Date political boundaries and explain the use of modern reference geography where relevant.
-- Routes follow sourced or geographically plausible travel corridors. Distinguish an uncertain route or location visibly and in narration; do not turn a hypothesis into a precise-looking established path.
-- Keep a shared path for its line and moving cargo, so animation follows the checked waypoints rather than interpolating across unrelated terrain.
-- Render and inspect the whole map and detailed views after every geographic change. Validate the underlying geometry separately from the correctness of pins and labels.
-
-## Subject-specific art direction
-
-- Define a coherent palette, type hierarchy, ornament, transitions and musical character for the subject before the pilot. The shared identity is the material and movement of the paper theatre, not a fixed period, font, instrument or decorative motif.
-- Adapt the template's stage, typography and score to that direction. Carry it through title cards, scene changes, labels and requested vertical exports; check legibility at the intended output size.
-- Use the pilot to approve representative typography, a scene transition and the relationship of music to narration. Do not inherit a previous project's complete treatment without checking whether it fits the new subject.
-
-## Control stills
-
-`node tools/render.mjs --stills t1,t2,…` → `out/stills/t_*.png`; `tools/sheet.py` makes a contact sheet. Check at every scene's busiest moments, every map, every label against the narration at that second.
+Inspect full frames at the busiest moments and through each change of scale. `tools/sheet.py 1,2.4,5` puts those moments on one sheet, `node tools/render.mjs --stills 1,2.4,5` saves them at full size. Watch moving passages at playback speed as well. Follow one subject through the cut. Where does it look, where does it go, what does the viewer understand at this moment? Check the actual title and vertical compositions at phone size.

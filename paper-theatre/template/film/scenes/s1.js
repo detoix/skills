@@ -1,52 +1,34 @@
-// Scene 1: what happens on stage, beat by beat.
-// Every time comes from the narration: anchors() turns line starts and word times into the scene's cues.
-import { COL, INK, anchorsOf, label, setIndex, backdrop } from '../kit.js';
-import { apron } from '../stage.js';
-import { transition, transitionSound } from '../transitions.js';
+// A self-contained opening for a fresh project. Replace the landscape and title with the film's first action.
+import { W, H, circlePts, ease, lerp, paper, place, seg } from '../engine.js';
+import { backdrop, bandPts } from '../stage.js';
+import { anchorsOf } from '../kit.js';
+import { drift, headline, light, shots } from '../direction.js';
 
-export const FIGURES = [];   // cut-outs this scene uses: film/fig/<name>.png (tools/prep_figures.py)
+export const FIGURES = []; // e.g. ['traveller', 'plan/hill.jpg', 'photo/letter.jpg']
 
 export function anchors(tl) {
-  const { L, wt } = anchorsOf(tl);   // L.s1_01.start / .end, wt('s1_01', 'słowo') = when that word starts
-  const A = {};
-  A.title = L.s1_01 ? L.s1_01.start + 0.3 : 0.5;
-  return { L, A };
-}
-
-/** Cuts between this scene's sets: a different kind each time, from the film's world (references/visuals.md). */
-function cutsOf(A) {
-  return [];   // e.g. [{ T: A.w1, kind: 'paski', seed: 10 }, { T: A.w2, kind: 'pergamin', seed: 11 }]
+  const { L } = anchorsOf(tl);
+  return { sunrise: L.s1_01.start }; // Use wt(id, prefix) or we(id, prefix) for specific words.
 }
 
 export function soundCues(tl) {
-  const { A } = anchors(tl);
-  const c = [];
-  const add = (t, name, gain = 1) => c.push({ t: Math.max(0, +t.toFixed(3)), name, gain });
-  add(A.title, 'pop', 0.6);
-  cutsOf(A).forEach((tr) => transitionSound(add, tr));
-  return c;
+  return [{ t: anchors(tl).sunrise, name: 'swish', gain: 0.3 }];
 }
 
-export function createScene(tl, img, tex) {
-  const { A } = anchors(tl);
-
-  function openingSet(ctx, S, b) {
-    backdrop(ctx, '#8a6440', tex, 0.6);
-    label(ctx, '{{TITLE}}', S, { x: 960, y: 480, t0: A.title, size: 72, seed: 1, style: { fill: COL.gold, color: INK } });
+export function createScene(tl, img, tex, { from, to }) {
+  const { sunrise } = anchors(tl);
+  function opening(ctx, { t, q }) {
+    backdrop(ctx, '#203e4a', tex);
+    const y = lerp(870, 755, ease.out(seg(t, sunrise, sunrise + 1.8)));
+    light(ctx, { x: 1380, y, radius: 880, color: '#f4a16d', alpha: 0.56 });
+    paper(ctx, place(circlePts(110, 9, 0.01, 82), { x: 1380, y }), { fill: '#ffdc9b', rim: 2 });
+    const layers = ['#895848', '#514343', '#24333b', '#151f28'];
+    layers.forEach((fill, i) => {
+      const hills = bandPts(775 + i * 75, 58, 1350 + i * 300, 8 + i, -100, W + 450);
+      paper(ctx, place(hills, { x: -q * 54 * (i + 1) }), { fill, rim: 2, lift: 1 });
+    });
+    drift(ctx, t, { x: 1260, y: 845, spread: 320, count: 35, radius: 5 });
+    headline(ctx, '{{TITLE}}', { x: W / 2, y: H * 0.35, w: 1580 });
   }
-
-  const sets = [openingSet];
-  const CUTS = cutsOf(A);
-  const cuts = () => CUTS.map((c) => c.T);
-
-  function draw(ctx, S, t, b) {
-    sets[setIndex(S, cuts())](ctx, S, b);
-    apron(ctx, S);
-  }
-
-  function overlay(ctx, S) {
-    CUTS.forEach((c) => transition(ctx, S, c, tex, img));
-  }
-
-  return { draw, overlay };
+  return { draw: shots([{ from, draw: opening }], to) };
 }

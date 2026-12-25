@@ -8,9 +8,11 @@
 <body>
 <canvas id="c"></canvas>
 <script type="module">
-// short.html?name=<name>: the short of film.json -> shorts.<name>, built by tools/build_shorts.py
-import { boot } from './shorts/page.js';
-await boot(new URLSearchParams(location.search).get('name'));
+// ?name=<export>: a short from film.json, built by tools/build_shorts.py
+// ?cover=<story>&title=<words>: its cover, saved by tools/covers.py
+import { boot, bootCover } from './shorts/page.js';
+const q = new URLSearchParams(location.search);
+await (q.has('cover') ? bootCover(q.get('cover'), q.get('title')) : boot(q.get('name')));
 </script>
 </body>
 </html>

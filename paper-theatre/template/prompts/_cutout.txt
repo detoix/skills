@@ -1,0 +1,3 @@
+A single cut-paper subject for a handmade paper theatre, painted in {{PALETTE}}. Use the project's chosen level of realism and the supplied view, pose and lighting. Show the fibres and layered paint at the scale of a real cut edge. Preserve identifying proportions, materials, attachments and the direction of gaze or travel. Include symbols or lettering only when specified and supported by the reference.
+
+Keep the entire silhouette in frame with a margin on every side. Leave separate props, cast shadows and the surrounding set to the scene artist. Deliver a transparent PNG with a real alpha channel.

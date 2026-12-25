@@ -7,3 +7,8 @@ out/*.mp4
 out/stills/
 logs/
 __pycache__/
+out/.chunks/
+out/.chrome-*/
+*.tmp.mp4
+work/
+out/review/

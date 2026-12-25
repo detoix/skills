@@ -20,6 +20,19 @@ SPOKEN_BY_LINE = film_config.load().get("spoken_by_line", {})
 MARK = re.compile(r"\{([^|}]+)\|([^}]+)\}")
 
 
+def split(marked):
+    """Spoken text, and every display token with the number of spoken words it covers."""
+    if re.search(r"\d", MARK.sub("", marked)):
+        raise SystemExit(f"unhandled number in: {MARK.sub(lambda q: q.group(1), marked)}")
+    spans = []
+    for part in re.split(r"(\{[^}]+\})", marked):
+        q = MARK.fullmatch(part)
+        spans += [[q.group(1), len(q.group(2).split())]] if q else [[w, 1] for w in part.split()]
+    say = MARK.sub(lambda q: q.group(2), marked)
+    assert sum(k for _, k in spans) == len(say.split()), marked
+    return say, spans
+
+
 def parse():
     scene, n, lines = 0, 0, []
     for raw in (ROOT / "script.md").read_text(encoding="utf-8").splitlines():
@@ -39,18 +52,7 @@ def parse():
         marked = SPOKEN_BY_LINE.get(line_id, marked)
         if MARK.sub(lambda q: q.group(1), marked) != text:
             raise SystemExit(f"{line_id}: spoken form does not preserve the written script")
-        if re.search(r"\d", MARK.sub("", marked)):
-            raise SystemExit(f"unhandled number in: {text}")
-        say = MARK.sub(lambda q: q.group(2), marked)
-        # spans: every display token with the number of spoken words it covers
-        spans = []
-        for part in re.split(r"(\{[^}]+\})", marked):
-            q = MARK.fullmatch(part)
-            if q:
-                spans.append([q.group(1), len(q.group(2).split())])
-            else:
-                spans += [[w, 1] for w in part.split()]
-        assert sum(k for _, k in spans) == len(say.split()), text
+        say, spans = split(marked)
         lines.append({"id": line_id, "scene": scene, "direction": direction, "text": text, "say": say, "spans": spans})
     return lines
 

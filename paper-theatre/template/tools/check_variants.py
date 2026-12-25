@@ -1,5 +1,9 @@
 #!/usr/bin/env python3
-"""Check archived narration batches or install their selections. See auto_voice.py for new work."""
+"""Install a take by hand, or check archived narration batches. See auto_voice.py for new work.
+
+  python tools/check_variants.py --pick s2_06=auto003_1      the take you prefer, after comparing what was heard
+  python tools/check_variants.py --batch audio/batch.json:audio/voice_raw [--keep id,id] [--install]
+"""
 import argparse
 import json
 from pathlib import Path
@@ -10,12 +14,13 @@ import soundfile as sf
 
 import asr
 from check_takes import compare
+import spoken_rules
 from take_qa import TakeHistory
 from take_selection import choose, clean, load_profile, measurements
 
 ROOT = Path(__file__).resolve().parents[1]
 AUDIO = ROOT / "audio"
-TAKES = AUDIO / "takes"
+TAKES, SHORTS = AUDIO / "takes", AUDIO / "shorts"
 
 
 def read(path, default=None):
@@ -28,6 +33,36 @@ def write(path, data):
     with tempfile.NamedTemporaryFile("w", dir=path.parent, encoding="utf-8", delete=False) as f:
         json.dump(data, f, ensure_ascii=False, indent=1, allow_nan=False)
     Path(f.name).replace(path)
+
+
+def feature_lines():
+    """The narration of the film and where the chosen take of every line belongs."""
+    narr = read(AUDIO / "narration.json")
+    return narr, {line["id"]: TAKES / f"output_{i:03d}.wav" for i, line in enumerate(narr, 1)}
+
+
+def short_lines():
+    """New lines of the vertical stories in film.json. The file name of "take" is the ID of the line."""
+    film = read(ROOT / "film.json")
+    narr, homes = [], {}
+    for story, edit in film["shorts"].items():
+        for entry in [edit.get("open"), *edit["parts"], *edit["endings"].values()]:
+            if not isinstance(entry, dict) or "take" not in entry:
+                continue
+            path = ROOT / entry["take"]
+            if path.parent != SHORTS or path.suffix != ".wav" or "__" in path.stem or not entry.get("direction"):
+                raise ValueError(f'{story}: give "{entry["text"][:40]}" a direction and a take such as audio/shorts/{story}_open.wav')
+            say, spans = spoken_rules.spoken(entry, film)
+            if path.stem not in homes:
+                homes[path.stem] = path
+                narr.append(dict(id=path.stem, scene=story, direction=entry["direction"], text=entry["text"], say=say, spans=spans))
+            elif say != next(line["say"] for line in narr if line["id"] == path.stem):
+                raise ValueError(f"{entry['take']}: one recording for two different lines")
+    return narr, homes
+
+
+def provenance(folder):
+    return (AUDIO if folder == TAKES else folder) / "provenance.json"
 
 
 def collect(lines, folder, targets, history, candidates, generated=False):
@@ -93,15 +128,16 @@ def select(targets, candidates, profile):
     return report, picks
 
 
-def install(narr, picks, report):
-    TAKES.mkdir(parents=True, exist_ok=True)
-    sel_path, prov_path = TAKES / "selection.json", AUDIO / "provenance.json"
+def install(homes, picks, report):
+    """Copy the picks to their places in one folder. A replaced take stays beside the new one, with its record."""
+    folder, = {homes[lid].parent for lid in picks}
+    folder.mkdir(parents=True, exist_ok=True)
+    sel_path, prov_path = folder / "selection.json", provenance(folder)
     sel = read(sel_path, {"choices": {}})
     prov = read(prov_path, {})
     prov.setdefault("takes", {})
-    index = {line["id"]: i for i, line in enumerate(narr, 1)}
     for lid, c in picks.items():
-        dst = TAKES / f"output_{index[lid]:03d}.wav"
+        dst = homes[lid]
         src = ROOT / c["file"]
         if asr.sha256(src) != c["sha256"]:
             raise ValueError(f"Changed candidate: {src}")
@@ -114,7 +150,7 @@ def install(narr, picks, report):
             sel.setdefault("history", []).append(dict(id=lid, file=str(old.relative_to(ROOT)),
                 sha256=asr.sha256(old), choice=sel["choices"].get(lid), provenance=prov["takes"].get(lid)))
         if src != dst:
-            with tempfile.NamedTemporaryFile(dir=TAKES, delete=False) as tmp:
+            with tempfile.NamedTemporaryFile(dir=folder, delete=False) as tmp:
                 with src.open("rb") as f:
                     shutil.copyfileobj(f, tmp)
             Path(tmp.name).replace(dst)
@@ -126,13 +162,43 @@ def install(narr, picks, report):
     write(prov_path, prov)
 
 
+def pick(choices, profile):
+    """Install named takes whatever the recogniser wrote. The reader has decided the difference is only spelling."""
+    for source in (feature_lines, short_lines):
+        if not choices:
+            break
+        lines, homes = source()
+        targets = {line["id"]: line for line in lines if line["id"] in choices}
+        candidates, history, picks = {lid: [] for lid in targets}, TakeHistory(), {}
+        for folder in sorted({f"auto_{choices[lid].removeprefix('auto').split('_')[0]}" for lid in targets}):
+            collect(read(AUDIO / folder / "lines.json"), AUDIO / folder, targets, history, candidates)
+        report, _ = select(targets, candidates, profile)
+        for lid in targets:
+            picks[lid] = next((c for c in candidates[lid] if c["variant"] == f"{lid}__{choices[lid]}"), None)
+            if not picks[lid]:
+                raise SystemExit(f"{lid}: no take {choices[lid]} with the current words")
+            report[lid].update(clean=True, ranking={"method": "manual"})
+            print(f"{lid} {choices[lid]}: {picks[lid]['heard']}")
+        if picks:
+            install(homes, picks, report)
+        choices = {lid: v for lid, v in choices.items() if lid not in targets}
+    if choices:
+        raise SystemExit("Unknown lines: " + ", ".join(choices))
+
+
 def main():
-    ap = argparse.ArgumentParser(description=__doc__)
-    ap.add_argument("--batch", action="append", required=True, help="lines.json:folder")
+    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    way = ap.add_mutually_exclusive_group(required=True)
+    way.add_argument("--pick", nargs="+", metavar="ID=autoNNN_N")
+    way.add_argument("--batch", action="append", help="lines.json:folder")
     ap.add_argument("--keep", default="")
     ap.add_argument("--install", action="store_true")
     args = ap.parse_args()
-    narr = read(AUDIO / "narration.json")
+    library = read(ROOT / "film.json").get("voice_library")
+    profile = load_profile(ROOT / library if library else None, asr.language())
+    if args.pick:
+        return pick(dict(p.split("=", 1) for p in args.pick), profile)
+    narr, homes = feature_lines()
     keep = set(filter(None, args.keep.split(",")))
     if keep - {l["id"] for l in narr}:
         ap.error("Unknown --keep IDs")
@@ -142,8 +208,6 @@ def main():
     for spec in args.batch:
         lines, folder = spec.split(":", 1)
         collect(read(ROOT / lines), ROOT / folder, targets, history, candidates)
-    library = read(ROOT / "film.json").get("voice_library")
-    profile = load_profile(ROOT / library if library else None, asr.language())
     report, picks = select(targets, candidates, profile)
     report.update({lid: {"kept": True} for lid in keep})
     write(AUDIO / "variants_check.json", report)
@@ -151,8 +215,8 @@ def main():
     for lid in targets:
         if not report[lid]["clean"]:
             print("REVIEW" if lid in picks else "MISSING", lid, report[lid].get("pick", ""))
-    if args.install:
-        install(narr, picks, report)
+    if args.install and picks:
+        install(homes, picks, report)
 
 
 if __name__ == "__main__":

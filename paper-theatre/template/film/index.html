@@ -23,7 +23,7 @@
 </div>
 <script type="module">
 import { W, H, FPS, makeTextures, loadImages } from './engine.js';
-import { createFilm, FIGURES } from './film.js';
+import { createFilm, figuresFor } from './film.js';
 
 const q = new URLSearchParams(location.search);
 const canvas = document.getElementById('c');
@@ -32,7 +32,7 @@ const ctx = canvas.getContext('2d');
 
 const tl = await (await fetch('timeline.json', { cache: 'no-store' })).json();
 await document.fonts.load('800 72px Ubuntu');
-const img = await loadImages(FIGURES);
+const img = await loadImages(figuresFor(tl));
 const reel = createFilm(tl, img, makeTextures());
 const frames = Math.round(tl.duration * FPS);
 
@@ -45,8 +45,8 @@ window.__frame = (i, type = 'image/png', quality = 0.95) => { reel.draw(ctx, i /
 const play = document.getElementById('play'), seek = document.getElementById('seek'), time = document.getElementById('time');
 const audio = new Audio();
 let hasAudio = false;
-audio.addEventListener('canplaythrough', () => { hasAudio = true; }, { once: true });
-audio.src = 'audio/mix.wav';
+// The mix loads with the first Play. Several rendering pages at once would block their images with it.
+audio.addEventListener('canplaythrough', () => { hasAudio = true; if (playing) { audio.currentTime = t; audio.play(); } }, { once: true });
 seek.max = tl.duration;
 let t = Math.min(tl.duration, parseFloat(q.get('t') || '0')), playing = false, clock0 = 0;
 const show = () => {
@@ -63,7 +63,7 @@ const tick = () => {
 const start = () => {
   if (t >= tl.duration - 0.05) t = 0;
   playing = true; play.textContent = 'Pause';
-  if (hasAudio) { audio.currentTime = t; audio.play(); }
+  if (hasAudio) { audio.currentTime = t; audio.play(); } else if (!audio.src) audio.src = 'audio/mix.wav';
   clock0 = performance.now() - t * 1000;
   requestAnimationFrame(tick);
 };

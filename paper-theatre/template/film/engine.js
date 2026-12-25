@@ -19,7 +19,13 @@ export const ease = {
   out: (t) => 1 - Math.pow(1 - t, 3),
   inOut: (t) => (t < 0.5 ? 4 * t * t * t : 1 - Math.pow(-2 * t + 2, 3) / 2),
   back: (t) => 1 + 2.70158 * Math.pow(t - 1, 3) + 1.70158 * Math.pow(t - 1, 2),
+  smooth: (t) => t * t * (3 - 2 * t),
 };
+
+/** 0 → 1 between a and b, soft at both ends. */
+export const fade = (t, a, b) => ease.smooth(seg(t, a, b));
+/** Visibility from a to b, with a soft entrance and exit in seconds. */
+export const shown = (t, a, b, enter = 0.3, leave = enter) => fade(t, a, a + enter) * (1 - fade(t, b - leave, b));
 
 /** 0 → 1 with an overshoot, starting at t0. */
 export const pop = (t, t0, d = 0.3) => (t < t0 ? 0 : ease.back(seg(t, t0, t0 + d)));
@@ -31,6 +37,29 @@ export const spring = (t, t0, freq = 3.2, damp = 5.5) =>
 /** A short bump (0 → 1 → 0) used for squash, hops and hits. */
 export const bump = (t, t0, d = 0.3) => (t < t0 || t > t0 + d ? 0 : Math.sin(Math.PI * seg(t, t0, t0 + d)));
 
+/** Sample a polyline by distance so a marker, a growing line and a dashed arrow can agree. */
+export function polyline(pts) {
+  if (pts.length < 2) throw new Error('A path needs at least two points');
+  const stops = [0];
+  for (let i = 1; i < pts.length; i++) {
+    stops.push(stops[i - 1] + Math.hypot(pts[i][0] - pts[i - 1][0], pts[i][1] - pts[i - 1][1]));
+  }
+  const total = stops.at(-1);
+  function sample(distance) {
+    const d = clamp(distance, 0, total);
+    let i = 1;
+    while (i < stops.length - 1 && stops[i] <= d) i++;
+    const q = stops[i] === stops[i - 1] ? 1 : seg(d, stops[i - 1], stops[i]);
+    const point = [lerp(pts[i - 1][0], pts[i][0], q), lerp(pts[i - 1][1], pts[i][1], q)];
+    return { point, i };
+  }
+  function trace(distance) {
+    const { point, i } = sample(distance);
+    return [...pts.slice(0, i), point];
+  }
+  return { total, at: (d) => sample(d).point, trace };
+}
+
 /** Deterministic hash → [0, 1). */
 export function hash(a, b = 0) {
   let h = Math.imul(a | 0, 374761393) + Math.imul(b | 0, 668265263);
@@ -39,8 +68,8 @@ export function hash(a, b = 0) {
 }
 export const hs = (a, b = 0) => hash(a, b) * 2 - 1; // signed, [-1, 1)
 
-/** Hold time on "twos": the stop-motion cadence used for every cardboard piece. */
-export const stepped = (t, rate = 15) => Math.floor(t * rate + 1e-4) / rate;
+/** Quantise a specific action when desired, e.g. stepped(t, 15) for twos. */
+export const stepped = (t, rate = FPS) => Math.floor(t * rate + 1e-4) / rate;
 /** Index of the current boil step: pieces are "re-placed by hand" a few times a second. */
 export const boilStep = (t, rate = 7.5) => Math.floor(t * rate + 1e-4);
 
@@ -116,14 +145,20 @@ export function cut(ctx, img, o) {
   ctx.restore();
 }
 
-/** A filtered copy of a cut-out, made once. */
+const tints = new WeakMap();
+/** A filtered copy of an image, e.g. tinted(img.guard, 'brightness(.6) sepia(.2)'). Made once for each filter. */
 export function tinted(img, filter) {
-  const c = document.createElement('canvas');
-  c.width = img.width; c.height = img.height;
-  const x = c.getContext('2d');
-  x.filter = filter;
-  x.drawImage(img, 0, 0);
-  return c;
+  if (!tints.has(img)) tints.set(img, new Map());
+  const copies = tints.get(img);
+  if (!copies.has(filter)) {
+    const c = document.createElement('canvas');
+    c.width = img.width; c.height = img.height;
+    const x = c.getContext('2d');
+    x.filter = filter;
+    x.drawImage(img, 0, 0);
+    copies.set(filter, c);
+  }
+  return copies.get(filter);
 }
 
 // ---------- paper shapes ----------
@@ -286,21 +321,18 @@ export function chip(ctx, text, o) {
   return w;
 }
 
+/** Bare figure names use the prepared PNG directory. Explicit files are relative to the film page. */
 export async function loadImages(names, base = 'fig/') {
-  const out = {};
-  await Promise.all(names.map(async (n) => {
+  const entries = await Promise.all([...new Set(names)].map(async (name) => {
+    const src = /\.(png|jpe?g|webp|avif)$/i.test(name) ? name : base + name + '.png';
     const img = new Image();
-    img.src = `${base}${n}.png`;
+    img.src = src;
     try {
       await img.decode();
-      out[n] = img;
-    } catch {
-      // not generated yet: an invisible stand-in keeps the rest of the film drawable
-      console.warn('missing figure', n);
-      const c = document.createElement('canvas');
-      c.width = c.height = 4;
-      out[n] = c;
+    } catch (cause) {
+      throw new Error('Cannot load image ' + src, { cause });
     }
+    return [name, img];
   }));
-  return out;
+  return Object.fromEntries(entries);
 }
